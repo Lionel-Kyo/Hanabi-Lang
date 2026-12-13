@@ -16,7 +16,7 @@ namespace HanabiLangLib.Parses.Nodes
 
         public override ScriptValue CloneValue()
         {
-            return new ScriptValue(ScriptFloat.AsCSharp(this.Value.TryObject));
+            return this.Value;
         }
     }
 }

@@ -231,7 +231,7 @@ namespace HanabiLangLib.Interprets
                 else
                 {
                     string valueFormat = isPrefix ? $"{operatorSymbol}value" : $"value{operatorSymbol}";
-                    throw new Exception($"operator '{valueFormat}' is not avalible for {_object.ClassType.Name}.");
+                    throw new Exceptions.ScriptTypeMismatchException($"operator '{valueFormat}' is not avalible for {_object.ClassType.Name}.");
                 }
             }
             else if (_class != null)
@@ -244,12 +244,12 @@ namespace HanabiLangLib.Interprets
                 else
                 {
                     string valueFormat = isPrefix ? $"{operatorSymbol}value" : $"value{operatorSymbol}";
-                    throw new Exception($"operator '{valueFormat}' is not avalible for {_class.Name}.");
+                    throw new Exceptions.ScriptTypeMismatchException($"operator '{valueFormat}' is not avalible for {_class.Name}.");
                 }
             }
             else
             {
-                throw new Exception($"operator '{operatorSymbol}value' is only avalible for class and object.");
+                throw new Exceptions.ScriptTypeMismatchException($"operator '{operatorSymbol}value' is only avalible for class and object.");
             }
         }
 
@@ -266,7 +266,7 @@ namespace HanabiLangLib.Interprets
                 }
                 else
                 {
-                    throw new Exception($"operator 'value1 {operatorSymbol} value2' is not avalible for {_object.ClassType.Name}.");
+                    throw new Exceptions.ScriptTypeMismatchException($"operator 'value1 {operatorSymbol} value2' is not avalible for {_object.ClassType.Name}.");
                 }
             }
             else if (_class != null)
@@ -278,46 +278,322 @@ namespace HanabiLangLib.Interprets
                 }
                 else
                 {
-                    throw new Exception($"operator 'value1 {operatorSymbol} value2' is not avalible for {_class.Name}.");
+                    throw new Exceptions.ScriptTypeMismatchException($"operator 'value1 {operatorSymbol} value2' is not avalible for {_class.Name}.");
                 }
             }
             else
             {
-                throw new Exception($"operator 'value1 {operatorSymbol} value2' is only avalible for class and object.");
+                throw new Exceptions.ScriptTypeMismatchException($"operator 'value1 {operatorSymbol} value2' is only avalible for class and object.");
             }
         }
 
-        public static ScriptValue BitNot(ScriptValue value) => OperatorOneValue(value, ScriptClass.OPEARTOR_BIT_NOT, "~");
-        public static ScriptValue BitAnd(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_BIT_AND, "&");
-        public static ScriptValue BitOr(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_BIT_OR, "|");
-        public static ScriptValue BitXor(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_BIT_XOR, "^");
-        public static ScriptValue BitLeftShift(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_BIT_LEFT_SHIFT, "<<");
-        public static ScriptValue BitRightShift(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_BIT_RIGHT_SHIFT, ">>");
-        public static ScriptValue Not(ScriptValue value) => OperatorOneValue(value, ScriptClass.OPEARTOR_NOT, "!");
+        public static ScriptValue BitNot(ScriptValue value)
+        {
+            var o = value.TryObject;
+            if (o != null && o.ClassType == BasicTypes.Int)
+                return new ScriptValue(~ScriptInt.AsCSharp(o));
+            return OperatorOneValue(value, ScriptClass.OPEARTOR_BIT_NOT, "~");
+        }
+        public static ScriptValue BitAnd(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int && o2.ClassType == BasicTypes.Int)
+                    return new ScriptValue(ScriptInt.AsCSharp(o1) & ScriptInt.AsCSharp(o2));
+                if (o1.ClassType == BasicTypes.Bool && o2.ClassType == BasicTypes.Bool)
+                    return new ScriptValue(ScriptBool.AsCSharp(o1) & ScriptBool.AsCSharp(o2));
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_BIT_AND, "&");
+        }
+        public static ScriptValue BitOr(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int && o2.ClassType == BasicTypes.Int)
+                    return new ScriptValue(ScriptInt.AsCSharp(o1) | ScriptInt.AsCSharp(o2));
+                if (o1.ClassType == BasicTypes.Bool && o2.ClassType == BasicTypes.Bool)
+                    return new ScriptValue(ScriptBool.AsCSharp(o1) | ScriptBool.AsCSharp(o2));
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_BIT_OR, "|");
+        }
+        public static ScriptValue BitXor(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int && o2.ClassType == BasicTypes.Int)
+                    return new ScriptValue(ScriptInt.AsCSharp(o1) ^ ScriptInt.AsCSharp(o2));
+                if (o1.ClassType == BasicTypes.Bool && o2.ClassType == BasicTypes.Bool)
+                    return new ScriptValue(ScriptBool.AsCSharp(o1) ^ ScriptBool.AsCSharp(o2));
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_BIT_XOR, "^");
+        }
+        public static ScriptValue BitLeftShift(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null && o1.ClassType == BasicTypes.Int && o2.ClassType == BasicTypes.Int)
+                return new ScriptValue(ScriptInt.AsCSharp(o1) << ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(o2)));
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_BIT_LEFT_SHIFT, "<<");
+        }
+        public static ScriptValue BitRightShift(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null && o1.ClassType == BasicTypes.Int && o2.ClassType == BasicTypes.Int)
+                return new ScriptValue(ScriptInt.AsCSharp(o1) >> ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(o2)));
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_BIT_RIGHT_SHIFT, ">>");
+        }
+        public static ScriptValue Not(ScriptValue value)
+        {
+            var o = value.TryObject;
+            if (o != null && o.ClassType == BasicTypes.Bool)
+                return new ScriptValue(!ScriptBool.AsCSharp(o));
+            return OperatorOneValue(value, ScriptClass.OPEARTOR_NOT, "!");
+        }
         public static ScriptValue PrefixIncrement(ScriptValue value) => OperatorOneValue(value, ScriptClass.OPEARTOR_PRE_INCREMENT, "++");
         public static ScriptValue PrefixDecrement(ScriptValue value) => OperatorOneValue(value, ScriptClass.OPEARTOR_PRE_DECREMENT, "--");
         public static ScriptValue PostfixIncrement(ScriptValue value) => OperatorOneValue(value, ScriptClass.OPEARTOR_POST_INCREMENT, "++", isPrefix: false);
         public static ScriptValue PostfixDecrement(ScriptValue value) => OperatorOneValue(value, ScriptClass.OPEARTOR_POST_DECREMENT, "--", isPrefix: false);
-        public static ScriptValue And(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_AND, "&&");
-        public static ScriptValue Or(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_OR, "||");
-        public static ScriptValue Positive(ScriptValue value) => OperatorOneValue(value, ScriptClass.OPEARTOR_POSITIVE, "+");
-        public static ScriptValue Negative(ScriptValue value) => OperatorOneValue(value, ScriptClass.OPEARTOR_NEGATIVE, "-");
-        public static ScriptValue Add(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_ADD, "+");
-        public static ScriptValue Minus(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_MINUS, "-");
-        public static ScriptValue Multiply(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_MULTIPLY, "*");
-        public static ScriptValue Divide(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_DIVIDE, "/");
-        public static ScriptValue Modulo(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_MODULO, "%");
+        public static ScriptValue And(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null && o1.ClassType == BasicTypes.Bool && o2.ClassType == BasicTypes.Bool)
+                return new ScriptValue(ScriptBool.AsCSharp(o1) && ScriptBool.AsCSharp(o2));
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_AND, "&&");
+        }
+        public static ScriptValue Or(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null && o1.ClassType == BasicTypes.Bool && o2.ClassType == BasicTypes.Bool)
+                return new ScriptValue(ScriptBool.AsCSharp(o1) || ScriptBool.AsCSharp(o2));
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_OR, "||");
+        }
+        public static ScriptValue Positive(ScriptValue value)
+        {
+            var o = value.TryObject;
+            if (o != null)
+            {
+                if (o.ClassType == BasicTypes.Int) return value;
+                if (o.ClassType == BasicTypes.Float) return value;
+            }
+            return OperatorOneValue(value, ScriptClass.OPEARTOR_POSITIVE, "+");
+        }
+        public static ScriptValue Negative(ScriptValue value)
+        {
+            var o = value.TryObject;
+            if (o != null)
+            {
+                if (o.ClassType == BasicTypes.Int) return new ScriptValue(-ScriptInt.AsCSharp(o));
+                if (o.ClassType == BasicTypes.Float) return new ScriptValue(-ScriptFloat.AsCSharp(o));
+            }
+            return OperatorOneValue(value, ScriptClass.OPEARTOR_NEGATIVE, "-");
+        }
+        public static ScriptValue Add(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int)
+                {
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptInt.AsCSharp(o1) + ScriptInt.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptInt.AsCSharp(o1) + ScriptFloat.AsCSharp(o2));
+                }
+                else if (o1.ClassType == BasicTypes.Float)
+                {
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptFloat.AsCSharp(o1) + ScriptFloat.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptFloat.AsCSharp(o1) + ScriptInt.AsCSharp(o2));
+                }
+                else if (o1.ClassType == BasicTypes.Str && o2.ClassType == BasicTypes.Str)
+                {
+                    return new ScriptValue(ScriptStr.AsCSharp(o1) + ScriptStr.AsCSharp(o2));
+                }
+            }
+            if (o2 != null && o2.IsTypeOrSubOf(BasicTypes.Str))
+            {
+                if (o1 == null || o1.ClassType == BasicTypes.Int || o1.ClassType == BasicTypes.Float ||
+                    o1.ClassType == BasicTypes.Decimal || o1.ClassType == BasicTypes.Bool ||
+                    o1.ClassType == BasicTypes.Null || o1.ClassType == BasicTypes.List || o1.ClassType == BasicTypes.Dict)
+                {
+                    return new ScriptValue(value1.ToString() + ScriptStr.AsCSharp(o2));
+                }
+                if (!o1.ClassType.TryGetValue(ScriptClass.OPEARTOR_ADD, out var addVar) || addVar.Value == null || !addVar.Value.IsFunction)
+                {
+                    return new ScriptValue(value1.ToString() + ScriptStr.AsCSharp(o2));
+                }
+                try
+                {
+                    return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_ADD, "+");
+                }
+                catch (Exceptions.ScriptTypeMismatchException)
+                {
+                    return new ScriptValue(value1.ToString() + ScriptStr.AsCSharp(o2));
+                }
+                catch (NotImplementedException)
+                {
+                    return new ScriptValue(value1.ToString() + ScriptStr.AsCSharp(o2));
+                }
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_ADD, "+");
+        }
+        public static ScriptValue Minus(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int)
+                {
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptInt.AsCSharp(o1) - ScriptInt.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptInt.AsCSharp(o1) - ScriptFloat.AsCSharp(o2));
+                }
+                else if (o1.ClassType == BasicTypes.Float)
+                {
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptFloat.AsCSharp(o1) - ScriptFloat.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptFloat.AsCSharp(o1) - ScriptInt.AsCSharp(o2));
+                }
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_MINUS, "-");
+        }
+        public static ScriptValue Multiply(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int)
+                {
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptInt.AsCSharp(o1) * ScriptInt.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptInt.AsCSharp(o1) * ScriptFloat.AsCSharp(o2));
+                }
+                else if (o1.ClassType == BasicTypes.Float)
+                {
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptFloat.AsCSharp(o1) * ScriptFloat.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptFloat.AsCSharp(o1) * ScriptInt.AsCSharp(o2));
+                }
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_MULTIPLY, "*");
+        }
+        public static ScriptValue Divide(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int)
+                {
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue((double)ScriptInt.AsCSharp(o1) / ScriptInt.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptInt.AsCSharp(o1) / ScriptFloat.AsCSharp(o2));
+                }
+                else if (o1.ClassType == BasicTypes.Float)
+                {
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptFloat.AsCSharp(o1) / ScriptFloat.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptFloat.AsCSharp(o1) / ScriptInt.AsCSharp(o2));
+                }
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_DIVIDE, "/");
+        }
+        public static ScriptValue Modulo(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int && o2.ClassType == BasicTypes.Int)
+                    return new ScriptValue(ScriptInt.Modulo(ScriptInt.AsCSharp(o1), ScriptInt.AsCSharp(o2)));
+                if (o1.ClassType == BasicTypes.Float && o2.ClassType == BasicTypes.Float)
+                    return new ScriptValue(ScriptInt.Modulo(ScriptFloat.AsCSharp(o1), ScriptFloat.AsCSharp(o2)));
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_MODULO, "%");
+        }
         public static ScriptValue Power(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_POWER, "**");
-        public static ScriptValue Larger(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_LARGER, ">");
-        public static ScriptValue LargerEquals(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_LARGER_EQUALS, ">=");
-        public static ScriptValue Less(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_LESS, "<");
-        public static ScriptValue LessEquals(ScriptValue value1, ScriptValue value2) => OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_LESS_EQUALS, "<=");
+        public static ScriptValue Larger(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int)
+                {
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptInt.AsCSharp(o1) > ScriptInt.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptInt.AsCSharp(o1) > ScriptFloat.AsCSharp(o2));
+                }
+                else if (o1.ClassType == BasicTypes.Float)
+                {
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptFloat.AsCSharp(o1) > ScriptFloat.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptFloat.AsCSharp(o1) > ScriptInt.AsCSharp(o2));
+                }
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_LARGER, ">");
+        }
+        public static ScriptValue LargerEquals(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int)
+                {
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptInt.AsCSharp(o1) >= ScriptInt.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptInt.AsCSharp(o1) >= ScriptFloat.AsCSharp(o2));
+                }
+                else if (o1.ClassType == BasicTypes.Float)
+                {
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptFloat.AsCSharp(o1) >= ScriptFloat.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptFloat.AsCSharp(o1) >= ScriptInt.AsCSharp(o2));
+                }
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_LARGER_EQUALS, ">=");
+        }
+        public static ScriptValue Less(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int)
+                {
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptInt.AsCSharp(o1) < ScriptInt.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptInt.AsCSharp(o1) < ScriptFloat.AsCSharp(o2));
+                }
+                else if (o1.ClassType == BasicTypes.Float)
+                {
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptFloat.AsCSharp(o1) < ScriptFloat.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptFloat.AsCSharp(o1) < ScriptInt.AsCSharp(o2));
+                }
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_LESS, "<");
+        }
+        public static ScriptValue LessEquals(ScriptValue value1, ScriptValue value2)
+        {
+            var o1 = value1.TryObject; var o2 = value2.TryObject;
+            if (o1 != null && o2 != null)
+            {
+                if (o1.ClassType == BasicTypes.Int)
+                {
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptInt.AsCSharp(o1) <= ScriptInt.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptInt.AsCSharp(o1) <= ScriptFloat.AsCSharp(o2));
+                }
+                else if (o1.ClassType == BasicTypes.Float)
+                {
+                    if (o2.ClassType == BasicTypes.Float) return new ScriptValue(ScriptFloat.AsCSharp(o1) <= ScriptFloat.AsCSharp(o2));
+                    if (o2.ClassType == BasicTypes.Int) return new ScriptValue(ScriptFloat.AsCSharp(o1) <= ScriptInt.AsCSharp(o2));
+                }
+            }
+            return OperatorTwoValues(value1, value2, ScriptClass.OPEARTOR_LESS_EQUALS, "<=");
+        }
         public static ScriptValue Equals(ScriptValue value1, ScriptValue value2)
         {
             var _object = value1.TryObject;
             if (_object != null)
             {
-                if (_object.ClassType.TryGetValue(ScriptClass.OPEARTOR_EQUALS, out var scriptVariable) && scriptVariable.Value != null && scriptVariable.Value.IsFunction)
+                var ct = _object.ClassType;
+                var o2 = value2.TryObject;
+                if (ct == BasicTypes.Int)
+                    return new ScriptValue(o2 != null && o2.IsTypeOrSubOf(BasicTypes.Int) && ScriptInt.AsCSharp(_object) == ScriptInt.AsCSharp(o2));
+                if (ct == BasicTypes.Float)
+                    return new ScriptValue(o2 != null && o2.IsTypeOrSubOf(BasicTypes.Float) && ScriptFloat.AsCSharp(_object) == ScriptFloat.AsCSharp(o2));
+                if (ct == BasicTypes.Bool)
+                    return new ScriptValue(o2 != null && o2.IsTypeOrSubOf(BasicTypes.Bool) && ScriptBool.AsCSharp(_object) == ScriptBool.AsCSharp(o2));
+                if (ct == BasicTypes.Str)
+                    return new ScriptValue(o2 != null && o2.IsTypeOrSubOf(BasicTypes.Str) && ScriptStr.AsCSharp(_object).Equals(ScriptStr.AsCSharp(o2)));
+                if (ct == BasicTypes.Null)
+                    return new ScriptValue(o2 != null && o2.IsTypeOrSubOf(BasicTypes.Null));
+
+                if (ct.TryGetValue(ScriptClass.OPEARTOR_EQUALS, out var scriptVariable) && scriptVariable.Value != null && scriptVariable.Value.IsFunction)
                 {
                     var fns = scriptVariable.Value.TryFunction;
                     var result = fns.Call(_object, value2);
@@ -328,7 +604,7 @@ namespace HanabiLangLib.Interprets
                 }
                 else
                 {
-                    throw new Exception($"operator 'value1 == value2' is not avalible for {_object.ClassType.Name}.");
+                    throw new Exception($"operator 'value1 == value2' is not avalible for {ct.Name}.");
                 }
             }
             return new ScriptValue(object.ReferenceEquals(value1.Value, value2.Value));
@@ -338,7 +614,20 @@ namespace HanabiLangLib.Interprets
             var _object = value1.TryObject;
             if (_object != null)
             {
-                if (_object.ClassType.TryGetValue(ScriptClass.OPEARTOR_NOT_EQUALS, out var scriptVariable1) && scriptVariable1.Value != null && scriptVariable1.Value.IsFunction)
+                var ct = _object.ClassType;
+                var o2 = value2.TryObject;
+                if (ct == BasicTypes.Int)
+                    return new ScriptValue(!(o2 != null && o2.IsTypeOrSubOf(BasicTypes.Int) && ScriptInt.AsCSharp(_object) == ScriptInt.AsCSharp(o2)));
+                if (ct == BasicTypes.Float)
+                    return new ScriptValue(!(o2 != null && o2.IsTypeOrSubOf(BasicTypes.Float) && ScriptFloat.AsCSharp(_object) == ScriptFloat.AsCSharp(o2)));
+                if (ct == BasicTypes.Bool)
+                    return new ScriptValue(!(o2 != null && o2.IsTypeOrSubOf(BasicTypes.Bool) && ScriptBool.AsCSharp(_object) == ScriptBool.AsCSharp(o2)));
+                if (ct == BasicTypes.Str)
+                    return new ScriptValue(!(o2 != null && o2.IsTypeOrSubOf(BasicTypes.Str) && ScriptStr.AsCSharp(_object).Equals(ScriptStr.AsCSharp(o2))));
+                if (ct == BasicTypes.Null)
+                    return new ScriptValue(!(o2 != null && o2.IsTypeOrSubOf(BasicTypes.Null)));
+
+                if (ct.TryGetValue(ScriptClass.OPEARTOR_NOT_EQUALS, out var scriptVariable1) && scriptVariable1.Value != null && scriptVariable1.Value.IsFunction)
                 {
                     var fns = scriptVariable1.Value.TryFunction;
                     var result = fns.Call(_object, value2);
@@ -347,7 +636,7 @@ namespace HanabiLangLib.Interprets
                         throw new Exception($"{ScriptClass.OPEARTOR_NOT_EQUALS} must return a bool.");
                     return result;
                 }
-                else if (_object.ClassType.TryGetValue(ScriptClass.OPEARTOR_EQUALS, out var scriptVariable2) && scriptVariable2.Value != null && scriptVariable2.Value.IsFunction)
+                else if (ct.TryGetValue(ScriptClass.OPEARTOR_EQUALS, out var scriptVariable2) && scriptVariable2.Value != null && scriptVariable2.Value.IsFunction)
                 {
                     var fns = scriptVariable2.Value.TryFunction;
                     var result = fns.Call(_object, value2);
@@ -358,7 +647,7 @@ namespace HanabiLangLib.Interprets
                 }
                 else
                 {
-                    throw new Exception($"operator 'value1 != value2' is not avalible for {_object.ClassType.Name}.");
+                    throw new Exception($"operator 'value1 != value2' is not avalible for {ct.Name}.");
                 }
             }
             return new ScriptValue(!object.ReferenceEquals(value1.Value, value2.Value));

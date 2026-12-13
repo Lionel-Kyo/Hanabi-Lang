@@ -9,12 +9,14 @@ namespace HanabiLangLib.Parses.Nodes
     class InterpolatedStringNode : AstNode, IExpressionNode
     {
         public List<string> Texts { get; private set; }
+        public AstNode[] InterpolatedNodes { get; private set; }
         private Queue<AstNode> interpolatedNodes;
 
         public InterpolatedStringNode(List<string> values, Queue<AstNode> interpolatedNodes, int pos, int line)
         {
             this.Texts = values;
             this.interpolatedNodes = interpolatedNodes;
+            this.InterpolatedNodes = interpolatedNodes.ToArray();
             this.Pos = pos;
             this.Line = line;
         }

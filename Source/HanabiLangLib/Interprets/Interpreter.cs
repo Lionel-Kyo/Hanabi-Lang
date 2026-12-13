@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -11,6 +11,7 @@ using HanabiLangLib.Parses.Nodes;
 using System.Threading;
 using System.Xml.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using HanabiLangLib.Interprets.Json5Converter;
 
 namespace HanabiLangLib.Interprets
@@ -22,6 +23,44 @@ namespace HanabiLangLib.Interprets
         private AbstractSyntaxTree ast { get; set; }
         public string Path { get; private set; }
         public static IEnumerable<string> Arguments { get; set; }
+        [ThreadStatic]
+        private static int suppressInterpretExceptionDepth;
+
+        public Interpreter RegisterFunction(string name, BasicFns.ScriptFnType fn, params string[] paramNames)
+        {
+            var scriptFns = ScriptFns.Create(name, fn, paramNames);
+            this.CurrentScope.Variables[name] = new ScriptVariable(name, scriptFns, AccessibilityLevel.Public);
+            return this;
+        }
+
+        public Interpreter RegisterFunction(string name, Delegate fn)
+        {
+            var scriptFns = ScriptFns.Create(name, fn);
+            this.CurrentScope.Variables[name] = new ScriptVariable(name, scriptFns, AccessibilityLevel.Public);
+            return this;
+        }
+
+        public Interpreter RegisterClass(ScriptClass scriptClass)
+        {
+            this.CurrentScope.Variables[scriptClass.Name] = new ScriptVariable(scriptClass.Name, scriptClass);
+            return this;
+        }
+
+        public Interpreter RegisterClass<T>(string name = null)
+        {
+            return RegisterClass(ScriptClass.CreateClass<T>(name));
+        }
+
+        public Interpreter RegisterVariable(string name, ScriptValue value, bool isConstant = false)
+        {
+            this.CurrentScope.Variables[name] = new ScriptVariable(name, null, value ?? ScriptValue.Null, isConstant, true, AccessibilityLevel.Public);
+            return this;
+        }
+
+        public Interpreter RegisterVariable(string name, object value, bool isConstant = false)
+        {
+            return RegisterVariable(name, BuildInClasses.FromCsObject(value), isConstant);
+        }
 
         /// <summary>
         /// Script Start or Import Script
@@ -50,6 +89,17 @@ namespace HanabiLangLib.Interprets
                 this.CurrentScope.Variables.Add("Dict", new ScriptVariable(BasicTypes.Dict.Name, BasicTypes.Dict));
                 //this.CurrentScope.Variables.Add("Iterable", new ScriptVariable(BasicTypes.Iterable.Name, BasicTypes.Iterable));
                 this.CurrentScope.Variables.Add("Exception", new ScriptVariable(BasicTypes.Exception.Name, BasicTypes.Exception));
+                this.CurrentScope.Variables.Add("ArgumentException", new ScriptVariable(BasicTypes.ArgumentException.Name, BasicTypes.ArgumentException));
+                this.CurrentScope.Variables.Add("ArgumentOutOfRangeException", new ScriptVariable(BasicTypes.ArgumentOutOfRangeException.Name, BasicTypes.ArgumentOutOfRangeException));
+                this.CurrentScope.Variables.Add("DivideByZeroException", new ScriptVariable(BasicTypes.DivideByZeroException.Name, BasicTypes.DivideByZeroException));
+                this.CurrentScope.Variables.Add("FormatException", new ScriptVariable(BasicTypes.FormatException.Name, BasicTypes.FormatException));
+                this.CurrentScope.Variables.Add("IndexOutOfRangeException", new ScriptVariable(BasicTypes.IndexOutOfRangeException.Name, BasicTypes.IndexOutOfRangeException));
+                this.CurrentScope.Variables.Add("InvalidOperationException", new ScriptVariable(BasicTypes.InvalidOperationException.Name, BasicTypes.InvalidOperationException));
+                this.CurrentScope.Variables.Add("KeyNotFoundException", new ScriptVariable(BasicTypes.KeyNotFoundException.Name, BasicTypes.KeyNotFoundException));
+                this.CurrentScope.Variables.Add("NotImplementedException", new ScriptVariable(BasicTypes.NotImplementedException.Name, BasicTypes.NotImplementedException));
+                this.CurrentScope.Variables.Add("NullReferenceException", new ScriptVariable(BasicTypes.NullReferenceException.Name, BasicTypes.NullReferenceException));
+                this.CurrentScope.Variables.Add("TypeException", new ScriptVariable(BasicTypes.TypeException.Name, BasicTypes.TypeException));
+                this.CurrentScope.Variables.Add("RuntimeException", new ScriptVariable(BasicTypes.RuntimeException.Name, BasicTypes.RuntimeException));
                 //this.CurrentScope.Variables.Add("FnEvent", new ScriptVariable(BasicTypes.FnEvent.Name, BasicTypes.FnEvent));
                 //this.CurrentScope.Variables.Add("Json", new ScriptVariable(BasicTypes.Json.Name, BasicTypes.Json));
                 BasicFns.AddBasicFunctions(this.CurrentScope);
@@ -81,18 +131,36 @@ namespace HanabiLangLib.Interprets
             {
                 if (isThrowException)
                 {
-                    throw ex;
+                    throw;
                 }
                 else
                 {
                     Console.Error.WriteLine(ExceptionToString(ex));
-                    Environment.ExitCode = ex.HResult;
+                    Environment.ExitCode = ex.HResult != 0 ? ex.HResult : 1;
                 }
             }
         }
 
         public static string ExceptionToString(Exception ex)
         {
+            if (ex is InterpretException iex)
+            {
+                Exception inner = iex.InnerException;
+                string typeName = inner is HanibiException hex
+                    ? hex.ExceptionObject.ClassType.Name
+                    : (inner is ScriptTypeMismatchException ? "TypeException" : (inner?.GetType().Name ?? nameof(InterpretException)));
+                string reason = !string.IsNullOrEmpty(iex.Reason) ? iex.Reason : iex.Message;
+                return iex.Line > 0
+                    ? $"Unhandled Exception ({typeName}): {reason}\nLine: {iex.Line}"
+                    : $"Unhandled Exception ({typeName}): {reason}";
+            }
+            if (ex is ParseException pex)
+            {
+                string reason = !string.IsNullOrEmpty(pex.Reason) ? pex.Reason : pex.Message;
+                return pex.Line > 0
+                    ? $"Syntax Error ({nameof(ParseException)}): {reason}\nLine: {pex.Line}"
+                    : $"Syntax Error ({nameof(ParseException)}): {reason}";
+            }
             StringBuilder result = new StringBuilder();
             for (Exception exception = ex; exception != null; exception = exception.InnerException)
             {
@@ -101,7 +169,7 @@ namespace HanabiLangLib.Interprets
                 else
                     result.AppendLine($"Unhandled Exception ({exception.GetType().Name}): {exception.Message}");
             }
-            return result.ToString();
+            return result.ToString().TrimEnd();
         }
 
         /// <returns>Type/Assembly/null</returns>
@@ -243,8 +311,8 @@ namespace HanabiLangLib.Interprets
                 Interpreter newInterpreter = null;
                 if (!ImportedItems.Files.TryGetValue(fullPath, out Tuple<DateTime, Interpreter> scriptInfo) || lastWriteTimeUtc != scriptInfo.Item1)
                 {
-                    string[] lines = Lexer.ReadScriptToLines(fullPath);
-                    var tokens = Lexer.Tokenize(lines);
+                    string code = System.IO.File.ReadAllText(fullPath);
+                    var tokens = new NewLexer(code).Tokenize();
                     var parser = new Parser(tokens);
                     var ast = parser.Parse();
                     //Interpreter interpreter = new Interpreter(ast, fullPath, false, this.Arguments);
@@ -427,6 +495,8 @@ namespace HanabiLangLib.Interprets
 
         internal static void VariableDefinition(VariableDefinitionNode node, ScriptScope scope, ScriptScope InterpretExpressionScope = null)
         {
+            try
+            {
             if (InterpretExpressionScope == null)
                 InterpretExpressionScope = scope;
 
@@ -443,14 +513,14 @@ namespace HanabiLangLib.Interprets
 
                 if (node.Names.Count == 1)
                 {
-                    var variable = new ScriptVariable(node.Names[0], null, catchedExpresion.Item2 == null ? new ScriptValue() : new ScriptValue(BasicTypes.Exception.Create(catchedExpresion.Item2)), node.IsConstant, node.IsStatic, node.Level);
+                    var variable = new ScriptVariable(node.Names[0], null, catchedExpresion.Item2 == null ? ScriptValue.Null : new ScriptValue(BasicTypes.CreateExceptionObject(catchedExpresion.Item2)), node.IsConstant, node.IsStatic, node.Level);
                     scope.Variables[node.Names[0]] = variable;
                     return;
                 }
 
                 if (catchedExpresion.Item2 == null)
                 {
-                    var _value = catchedExpresion.Item1 ?? new ScriptValue();
+                    var _value = catchedExpresion.Item1 ?? ScriptValue.Null;
                     if (isMultiDefine)
                     {
                         if (ScriptIterable.TryGetIterable(_value.TryObject, out var _setValues))
@@ -463,13 +533,13 @@ namespace HanabiLangLib.Interprets
                             if (setValues.Count + 1 != node.Names.Count)
                             {
                                 var ex = new SystemException($"Expect {setValues.Count + 1} variables to define, found {node.Names.Count} variable{(node.Names.Count > 1 ? "s" : "")}");
-                                var variable = new ScriptVariable(node.Names[node.Names.Count - 1], null, new ScriptValue(BasicTypes.Exception.Create(ex)), node.IsConstant, node.IsStatic, node.Level);
+                                var variable = new ScriptVariable(node.Names[node.Names.Count - 1], null, new ScriptValue(BasicTypes.CreateExceptionObject(ex)), node.IsConstant, node.IsStatic, node.Level);
                                 scope.Variables[node.Names[node.Names.Count - 1]] = variable;
-                                setValues = Enumerable.Range(0, node.Names.Count - 1).Select(i => new ScriptValue()).ToList();
+                                setValues = Enumerable.Repeat(ScriptValue.Null, node.Names.Count - 1).ToList();
                             }
                             else
                             {
-                                var variable = new ScriptVariable(node.Names[node.Names.Count - 1], null, new ScriptValue(), node.IsConstant, node.IsStatic, node.Level);
+                                var variable = new ScriptVariable(node.Names[node.Names.Count - 1], null, ScriptValue.Null, node.IsConstant, node.IsStatic, node.Level);
                                 scope.Variables[node.Names[node.Names.Count - 1]] = variable;
                             }
                             setVarCount = node.Names.Count - 1;
@@ -477,15 +547,15 @@ namespace HanabiLangLib.Interprets
                         else
                         {
                             var ex = new SystemException($"{_value} is not iterable");
-                            var variable = new ScriptVariable(node.Names[node.Names.Count - 1], null, new ScriptValue(BasicTypes.Exception.Create(ex)), node.IsConstant, node.IsStatic, node.Level);
+                            var variable = new ScriptVariable(node.Names[node.Names.Count - 1], null, new ScriptValue(BasicTypes.CreateExceptionObject(ex)), node.IsConstant, node.IsStatic, node.Level);
                             scope.Variables[node.Names[node.Names.Count - 1]] = variable;
-                            setValues = Enumerable.Range(0, node.Names.Count - 1).Select(i => new ScriptValue()).ToList();
+                            setValues = Enumerable.Repeat(ScriptValue.Null, node.Names.Count - 1).ToList();
                             setVarCount = node.Names.Count - 1;
                         }
                     }
                     else
                     {
-                        var variable = new ScriptVariable(node.Names[node.Names.Count - 1], null, new ScriptValue(), node.IsConstant, node.IsStatic, node.Level);
+                        var variable = new ScriptVariable(node.Names[node.Names.Count - 1], null, ScriptValue.Null, node.IsConstant, node.IsStatic, node.Level);
                         scope.Variables[node.Names[node.Names.Count - 1]] = variable;
                         setValue = _value;
                         setVarCount = node.Names.Count - 1;
@@ -494,12 +564,12 @@ namespace HanabiLangLib.Interprets
                 else
                 {
                     var ex = catchedExpresion.Item2;
-                    var variable = new ScriptVariable(node.Names[node.Names.Count - 1], null, new ScriptValue(BasicTypes.Exception.Create(ex)), node.IsConstant, node.IsStatic, node.Level);
+                    var variable = new ScriptVariable(node.Names[node.Names.Count - 1], null, new ScriptValue(BasicTypes.CreateExceptionObject(ex)), node.IsConstant, node.IsStatic, node.Level);
                     scope.Variables[node.Names[node.Names.Count - 1]] = variable;
                     if (isMultiDefine)
-                        setValues = Enumerable.Range(0, node.Names.Count - 1).Select(i => new ScriptValue()).ToList();
+                        setValues = Enumerable.Repeat(ScriptValue.Null, node.Names.Count - 1).ToList();
                     else
-                        setValue = new ScriptValue();
+                        setValue = ScriptValue.Null;
                     setVarCount = node.Names.Count - 1;
                 }
             }
@@ -601,6 +671,24 @@ namespace HanabiLangLib.Interprets
                     scope.Variables[node.Names[i]] = variable;
                 }
             }
+            }
+            catch (InterpretException)
+            {
+                throw;
+            }
+            catch (HanibiException hex)
+            {
+                if (suppressInterpretExceptionDepth > 0)
+                    throw;
+                string msg = string.IsNullOrEmpty(hex.Message) ? hex.ExceptionObject.ClassType.Name : hex.Message;
+                throw new InterpretException(msg, node, hex);
+            }
+            catch (Exception ex)
+            {
+                if (suppressInterpretExceptionDepth > 0)
+                    throw;
+                throw new InterpretException(ex.Message, node, ex);
+            }
         }
 
         private static ValueReference VariableAssignment(VariableAssignmentNode node, ScriptScope scope)
@@ -620,7 +708,7 @@ namespace HanabiLangLib.Interprets
                 if (node.References.Count == 1)
                 {
                     ValueReference toAssign = InterpretExpression(scope, node.References[0]);
-                    var errorValue = catchedExpresion.Item2 == null ? new ScriptValue() : new ScriptValue(BasicTypes.Exception.Create(catchedExpresion.Item2));
+                    var errorValue = catchedExpresion.Item2 == null ? ScriptValue.Null : new ScriptValue(BasicTypes.CreateExceptionObject(catchedExpresion.Item2));
                     toAssign.Ref = errorValue;
                     return toAssign;
                 }
@@ -763,9 +851,7 @@ namespace HanabiLangLib.Interprets
             if (scriptValue.IsFunction)
             {
                 var fn = scriptValue.TryFunction;
-                //ScriptObject _object = valueReference.Left == null ? null : valueReference.Left.Ref.TryObject;
-                var callableInfo = fn.FindCallableInfo(interpretScope, null, realNode.Args, realNode.KeyArgs);
-                return new ValueReference(fn.Call(callableInfo));
+                return new ValueReference(fn.CallFromAst(interpretScope, null, realNode.Args, realNode.KeyArgs));
             }
             else if (scriptValue.IsClass)
             {
@@ -776,8 +862,7 @@ namespace HanabiLangLib.Interprets
                     if (!_superClass.TryGetValue(ScriptClass.OBJECT_INITIALZATION, out ScriptVariable superFns) || (_superFns = superFns.Value.TryFunction) == null)
                         throw new SystemException($"Unexpected super access");
 
-                    var callableInfo = _superFns.FindCallableInfo(interpretScope, _superClass.BoundObject, realNode.Args, realNode.KeyArgs);
-                    return new ValueReference(_superFns.Call(callableInfo));
+                    return new ValueReference(_superFns.CallFromAst(interpretScope, _superClass.BoundObject, realNode.Args, realNode.KeyArgs));
                 }
                 var _class = scriptValue.TryClass;
                 return new ValueReference(_class.Call(interpretScope, realNode.Args, realNode.KeyArgs));
@@ -789,6 +874,29 @@ namespace HanabiLangLib.Interprets
             }
 
             throw new SystemException($"{realNode.Reference.NodeName} is not a class or a function");
+        }
+
+        internal static ScriptValue EvaluateReturn(ScriptScope scope, ReturnNode returnNode)
+        {
+            if (returnNode.Value == null)
+                return ScriptValue.Null;
+            try
+            {
+                return InterpretExpression(scope, returnNode.Value).Ref;
+            }
+            catch (InterpretException)
+            {
+                throw;
+            }
+            catch (HanibiException hex)
+            {
+                string msg = string.IsNullOrEmpty(hex.Message) ? hex.ExceptionObject.ClassType.Name : hex.Message;
+                throw new InterpretException(msg, returnNode, hex);
+            }
+            catch (Exception ex)
+            {
+                throw new InterpretException(ex.Message, returnNode, ex);
+            }
         }
 
         public static bool IsStatementNode(AstNode node)
@@ -803,24 +911,44 @@ namespace HanabiLangLib.Interprets
 
         public static ValueReference InterpretChild(ScriptScope interpretScope, AstNode node, bool isPrintExpression)
         {
-            if (IsExpressionNode(node))
+            try
             {
-                var resultRef = InterpretExpression(interpretScope, node);
-                if (isPrintExpression)
+                if (IsExpressionNode(node))
                 {
-                    var result = resultRef.Ref;
-                    if (result.IsClassTypeOf(BasicTypes.Str))
-                        Console.WriteLine(Json5Serializer.QuoteString(result.ToString(), '\"', false, true));
-                    else
-                        Console.WriteLine(result.ToString());
+                    var resultRef = InterpretExpression(interpretScope, node);
+                    if (isPrintExpression)
+                    {
+                        var result = resultRef.Ref;
+                        if (result.IsClassTypeOf(BasicTypes.Str))
+                            Console.WriteLine(Json5Serializer.QuoteString(result.ToString(), '\"', false, true));
+                        else
+                            Console.WriteLine(result.ToString());
+                    }
+                    return resultRef;
                 }
-                return resultRef;
+                else if (IsStatementNode(node))
+                {
+                    return InterpretStatement(interpretScope, node);
+                }
+                throw new SystemException("Unexcepted child: " + node.NodeName);
             }
-            else if (IsStatementNode(node))
+            catch (InterpretException)
             {
-                return InterpretStatement(interpretScope, node);
+                throw;
             }
-            throw new SystemException("Unexcepted child: " + node.NodeName);
+            catch (HanibiException hex)
+            {
+                if (suppressInterpretExceptionDepth > 0)
+                    throw;
+                string msg = string.IsNullOrEmpty(hex.Message) ? hex.ExceptionObject.ClassType.Name : hex.Message;
+                throw new InterpretException(msg, node, hex);
+            }
+            catch (Exception ex)
+            {
+                if (suppressInterpretExceptionDepth > 0)
+                    throw;
+                throw new InterpretException(ex.Message, node, ex);
+            }
         }
 
         /// <summary>
@@ -835,6 +963,8 @@ namespace HanabiLangLib.Interprets
         /// </returns>
         public static ValueReference InterpretStatement(ScriptScope interpretScope, AstNode node)
         {
+            try
+            {
             switch (node)
             {
                 case TryCatchNode realNode:
@@ -842,22 +972,15 @@ namespace HanabiLangLib.Interprets
                         var tryScope = new ScriptScope(null, interpretScope);
 
                         ScriptObject exceptionObject = null;
+                        Exception uncaughtException = null;
                         bool catched = false;
                         try
                         {
                             foreach (var item in realNode.TryBranch)
                             {
-                                if (item is ReturnNode)
+                                if (item is ReturnNode returnNode)
                                 {
-                                    var returnNode = (ReturnNode)item;
-
-                                    if (returnNode.Value != null)
-                                    {
-                                        var value = InterpretExpression(tryScope, returnNode.Value);
-
-                                        return value;
-                                    }
-                                    return new ValueReference(ScriptValue.Null);
+                                    return new ValueReference(EvaluateReturn(tryScope, returnNode));
                                 }
                                 else if (item is BreakNode)
                                 {
@@ -881,10 +1004,9 @@ namespace HanabiLangLib.Interprets
                         }
                         catch (Exception ex)
                         {
-                            if (ex is HanibiException)
-                                exceptionObject = ((HanibiException)ex).ExceptionObject;
-                            else
-                                exceptionObject = BasicTypes.Exception.Create(ex);
+                            uncaughtException = ex;
+                            Exception actualEx = ex is InterpretException ? (ex.InnerException ?? ex) : ex;
+                            exceptionObject = BasicTypes.CreateExceptionObject(actualEx);
                         }
 
                         if (exceptionObject != null && realNode.CatchBranch != null)
@@ -913,17 +1035,9 @@ namespace HanabiLangLib.Interprets
                                 catched = true;
                                 foreach (var body in item.Body)
                                 {
-                                    if (body is ReturnNode)
+                                    if (body is ReturnNode returnNode)
                                     {
-                                        var returnNode = (ReturnNode)body;
-
-                                        if (returnNode.Value != null)
-                                        {
-                                            var value = InterpretExpression(catchScope, returnNode.Value);
-
-                                            return value;
-                                        }
-                                        return new ValueReference(ScriptValue.Null);
+                                        return new ValueReference(EvaluateReturn(catchScope, returnNode));
                                     }
                                     else if (body is BreakNode)
                                     {
@@ -953,18 +1067,16 @@ namespace HanabiLangLib.Interprets
                             var finallyScope = new ScriptScope(null, interpretScope);
                             foreach (var item in realNode.FinallyBranch)
                             {
-                                if (item is ReturnNode)
+                                if (item is ReturnNode returnNode)
                                 {
-                                    var returnNode = (ReturnNode)item;
-
-                                    if (returnNode.Value != null)
+                                    var value = EvaluateReturn(finallyScope, returnNode);
+                                    if (exceptionObject != null && !catched)
                                     {
-                                        var value = InterpretExpression(finallyScope, returnNode.Value);
-                                        if (exceptionObject != null && !catched)
-                                            throw (Exception)exceptionObject.BuildInObject;
-                                        return value;
+                                        if (uncaughtException != null)
+                                            ExceptionDispatchInfo.Capture(uncaughtException).Throw();
+                                        throw (Exception)exceptionObject.BuildInObject;
                                     }
-                                    return new ValueReference(ScriptValue.Null);
+                                    return new ValueReference(value);
                                 }
                                 else if (item is BreakNode)
                                 {
@@ -992,7 +1104,11 @@ namespace HanabiLangLib.Interprets
                         }
 
                         if (exceptionObject != null && !catched)
+                        {
+                            if (uncaughtException != null)
+                                ExceptionDispatchInfo.Capture(uncaughtException).Throw();
                             throw (Exception)exceptionObject.BuildInObject;
+                        }
 
                         return ValueReference.Empty;
                     }
@@ -1016,17 +1132,9 @@ namespace HanabiLangLib.Interprets
 
                         foreach (var item in currentBranch)
                         {
-                            if (item is ReturnNode)
+                            if (item is ReturnNode returnNode)
                             {
-                                var returnNode = (ReturnNode)item;
-
-                                if (returnNode.Value != null)
-                                {
-                                    var value = InterpretExpression(scope, returnNode.Value);
-
-                                    return value;
-                                }
-                                return new ValueReference(ScriptValue.Null);
+                                return new ValueReference(EvaluateReturn(scope, returnNode));
                             }
                             else if (item is BreakNode)
                             {
@@ -1054,82 +1162,57 @@ namespace HanabiLangLib.Interprets
 
                         return ValueReference.Empty;
                     }
-                case SwitchNode realNode:
+                case MatchNode realNode:
                     {
-                        var switchValue = InterpretExpression(interpretScope, realNode.Condition);
-                        bool hasMatchCase = false;
-
-                        foreach (var caseNode in realNode.Cases)
+                        ScriptValue subject = InterpretExpression(interpretScope, realNode.Subject).Ref;
+                        foreach (var matchCase in realNode.Cases)
                         {
-                            foreach (var condition in caseNode.Conditions)
+                            var bindings = new Dictionary<string, ScriptValue>();
+                            if (!TryMatchPattern(interpretScope, matchCase.Pattern, subject, bindings))
+                                continue;
+
+                            var scope = new ScriptScope(null, interpretScope, bindings.Count);
+                            foreach (var kv in bindings)
                             {
-                                var caseExpression = InterpretExpression(interpretScope, condition);
-                                if (caseExpression.Ref.Equals(switchValue.Ref))
+                                scope.Variables[kv.Key] = new ScriptVariable(kv.Key, null, kv.Value, false, false, AccessibilityLevel.Private);
+                            }
+
+                            if (matchCase.Guard != null)
+                            {
+                                var guardVal = InterpretExpression(scope, matchCase.Guard).Ref;
+                                var guardObj = guardVal.TryObject;
+                                if (guardObj == null || !(guardObj.ClassType is ScriptBool))
+                                    throw new SystemException($"Cannot compare {guardVal}");
+                                if (!ScriptBool.AsCSharp(guardObj))
+                                    continue;
+                            }
+
+                            foreach (var item in matchCase.Body)
+                            {
+                                if (item is ReturnNode returnNode)
                                 {
-                                    hasMatchCase = true;
-                                    foreach (var item in caseNode.Body)
-                                    {
-                                        var scope = new ScriptScope(null, interpretScope);
-                                        if (item is ReturnNode)
-                                        {
-                                            var returnNode = (ReturnNode)item;
-
-                                            if (returnNode.Value != null)
-                                            {
-                                                var value = InterpretExpression(scope, returnNode.Value);
-
-                                                return value;
-                                            }
-
-                                            return new ValueReference(ScriptValue.Null);
-                                        }
-                                        else if (item is BreakNode)
-                                        {
-                                            return ValueReference.Empty;
-                                        }
-                                        else if (IsStatementNode(item))
-                                        {
-                                            var statementResult = InterpretStatement(scope, item);
-                                            if (!statementResult.IsEmpty)
-                                                return statementResult;
-                                        }
-                                        else
-                                        {
-                                            InterpretChild(scope, item, false);
-                                        }
-                                    }
+                                    return new ValueReference(EvaluateReturn(scope, returnNode));
+                                }
+                                else if (item is BreakNode)
+                                {
+                                    return new ValueReference(ScriptValue.Break);
+                                }
+                                else if (item is ContinueNode)
+                                {
+                                    return new ValueReference(ScriptValue.Continue);
+                                }
+                                else if (IsStatementNode(item))
+                                {
+                                    var statementResult = InterpretStatement(scope, item);
+                                    if (!statementResult.IsEmpty)
+                                        return statementResult;
+                                }
+                                else
+                                {
+                                    InterpretChild(scope, item, false);
                                 }
                             }
-                        }
-
-                        if (realNode.DefaultCase == null || hasMatchCase)
                             return ValueReference.Empty;
-                        var defaultScope = new ScriptScope(null, interpretScope);
-                        foreach (var item in realNode.DefaultCase.Body)
-                        {
-                            if (item is ReturnNode)
-                            {
-                                var returnNode = (ReturnNode)item;
-
-                                if (returnNode.Value != null)
-                                {
-                                    var value = InterpretExpression(defaultScope, returnNode.Value);
-
-                                    return value;
-                                }
-
-                                return new ValueReference(ScriptValue.Null);
-                            }
-                            else if (IsStatementNode(item))
-                            {
-                                var statementResult = InterpretStatement(defaultScope, item);
-                                if (!statementResult.IsEmpty)
-                                    return statementResult;
-                            }
-                            else
-                            {
-                                InterpretChild(defaultScope, item, false);
-                            }
                         }
                         return ValueReference.Empty;
                     }
@@ -1137,8 +1220,15 @@ namespace HanabiLangLib.Interprets
                     {
                         var condition = realNode.Condition;
 
-                        while ((bool)((ScriptObject)(InterpretExpression(interpretScope, condition).Ref.Value)).BuildInObject)
+                        while (true)
                         {
+                            var condVal = InterpretExpression(interpretScope, condition).Ref;
+                            var condObj = condVal.TryObject;
+                            if (condObj == null || !(condObj.ClassType is ScriptBool))
+                                throw new SystemException($"Cannot compare {condVal}");
+                            if (!ScriptBool.AsCSharp(condObj))
+                                break;
+
                             var scope = new ScriptScope(null, interpretScope);
                             var hasBreak = false;
 
@@ -1153,18 +1243,9 @@ namespace HanabiLangLib.Interprets
                                 {
                                     break;
                                 }
-                                else if (bodyNode is ReturnNode)
+                                else if (bodyNode is ReturnNode returnNode)
                                 {
-                                    var returnNode = (ReturnNode)bodyNode;
-
-                                    if (returnNode.Value != null)
-                                    {
-                                        var value = InterpretExpression(scope, returnNode.Value);
-
-                                        return value;
-                                    }
-
-                                    return new ValueReference(ScriptValue.Null);
+                                    return new ValueReference(EvaluateReturn(scope, returnNode));
                                 }
                                 else if (IsStatementNode(bodyNode))
                                 {
@@ -1245,18 +1326,9 @@ namespace HanabiLangLib.Interprets
                                 {
                                     break;
                                 }
-                                else if (bodyNode is ReturnNode)
+                                else if (bodyNode is ReturnNode returnNode)
                                 {
-                                    var returnNode = (ReturnNode)bodyNode;
-
-                                    if (returnNode.Value != null)
-                                    {
-                                        var value = InterpretExpression(scope, returnNode.Value);
-
-                                        return value;
-                                    }
-
-                                    return new ValueReference(ScriptValue.Null);
+                                    return new ValueReference(EvaluateReturn(scope, returnNode));
                                 }
                                 else if (IsStatementNode(bodyNode))
                                 {
@@ -1412,6 +1484,212 @@ namespace HanabiLangLib.Interprets
                 default:
                     throw new SystemException("Unexcepted interpret statement: " + node.NodeName);
             }
+            }
+            catch (InterpretException)
+            {
+                throw;
+            }
+            catch (HanibiException hex)
+            {
+                if (suppressInterpretExceptionDepth > 0)
+                    throw;
+                string msg = string.IsNullOrEmpty(hex.Message) ? hex.ExceptionObject.ClassType.Name : hex.Message;
+                throw new InterpretException(msg, node, hex);
+            }
+            catch (Exception ex)
+            {
+                if (suppressInterpretExceptionDepth > 0)
+                    throw;
+                throw new InterpretException(ex.Message, node, ex);
+            }
+        }
+
+        private static bool TryMatchPattern(ScriptScope evalScope, MatchPattern pattern, ScriptValue subject, Dictionary<string, ScriptValue> bindings)
+        {
+            switch (pattern)
+            {
+                case WildcardPattern _:
+                    return true;
+
+                case CapturePattern cap:
+                    bindings[cap.Name] = subject;
+                    return true;
+
+                case LiteralPattern lit:
+                    {
+                        ScriptValue litVal = InterpretExpression(evalScope, lit.Value).Ref;
+                        return ScriptBool.AsCSharp(ScriptValue.Equals(subject, litVal).TryObject);
+                    }
+
+                case AsPattern asPat:
+                    if (!TryMatchPattern(evalScope, asPat.Pattern, subject, bindings))
+                        return false;
+                    bindings[asPat.Name] = subject;
+                    return true;
+
+                case OrPattern orPat:
+                    for (int i = 0; i < orPat.Patterns.Count; i++)
+                    {
+                        var altBindings = new Dictionary<string, ScriptValue>();
+                        if (TryMatchPattern(evalScope, orPat.Patterns[i], subject, altBindings))
+                        {
+                            foreach (var kv in altBindings)
+                                bindings[kv.Key] = kv.Value;
+                            return true;
+                        }
+                    }
+                    return false;
+
+                case SequencePattern seqPat:
+                    {
+                        ScriptObject obj = subject.TryObject;
+                        if (obj == null || !obj.IsTypeOrSubOf(BasicTypes.List))
+                            return false;
+                        var list = ScriptList.AsCSharp(obj);
+                        if (seqPat.StarIndex == -1)
+                        {
+                            if (list.Count != seqPat.Elements.Count)
+                                return false;
+                            for (int i = 0; i < list.Count; i++)
+                            {
+                                if (!TryMatchPattern(evalScope, seqPat.Elements[i], list[i], bindings))
+                                    return false;
+                            }
+                            return true;
+                        }
+                        else
+                        {
+                            int minLen = seqPat.Elements.Count - 1;
+                            if (list.Count < minLen)
+                                return false;
+                            for (int i = 0; i < seqPat.StarIndex; i++)
+                            {
+                                if (!TryMatchPattern(evalScope, seqPat.Elements[i], list[i], bindings))
+                                    return false;
+                            }
+                            int starLen = list.Count - minLen;
+                            if (seqPat.StarName != "_")
+                            {
+                                bindings[seqPat.StarName] = new ScriptValue(list.GetRange(seqPat.StarIndex, starLen));
+                            }
+                            for (int i = seqPat.StarIndex + 1; i < seqPat.Elements.Count; i++)
+                            {
+                                int listIdx = i - 1 + starLen;
+                                if (!TryMatchPattern(evalScope, seqPat.Elements[i], list[listIdx], bindings))
+                                    return false;
+                            }
+                            return true;
+                        }
+                    }
+
+                case MappingPattern mapPat:
+                    {
+                        ScriptObject obj = subject.TryObject;
+                        if (obj == null || !obj.IsTypeOrSubOf(BasicTypes.Dict))
+                            return false;
+                        var dict = ScriptDict.AsCSharp(obj);
+                        HashSet<ScriptValue> matchedKeys = mapPat.RestName != null ? new HashSet<ScriptValue>() : null;
+
+                        for (int i = 0; i < mapPat.Entries.Count; i++)
+                        {
+                            ScriptValue keyVal = InterpretExpression(evalScope, mapPat.Entries[i].Item1).Ref;
+                            if (!dict.TryGetValue(keyVal, out ScriptValue dictVal))
+                                return false;
+                            if (!TryMatchPattern(evalScope, mapPat.Entries[i].Item2, dictVal, bindings))
+                                return false;
+                            matchedKeys?.Add(keyVal);
+                        }
+
+                        if (mapPat.RestName != null)
+                        {
+                            var restDict = new Dictionary<ScriptValue, ScriptValue>();
+                            foreach (var kv in dict)
+                            {
+                                if (!matchedKeys.Contains(kv.Key))
+                                    restDict[kv.Key] = kv.Value;
+                            }
+                            bindings[mapPat.RestName] = new ScriptValue(restDict);
+                        }
+                        return true;
+                    }
+
+                case ClassPattern clsPat:
+                    {
+                        ScriptValue clsVal = InterpretExpression(evalScope, clsPat.ClassExpr).Ref;
+                        if (!clsVal.IsClass)
+                            throw new SystemException($"{clsPat.ClassExpr} is not a class");
+                        ScriptClass cls = clsVal.TryClass;
+                        ScriptObject obj = subject.TryObject;
+                        if (obj == null || !obj.IsTypeOrSubOf(cls))
+                            return false;
+
+                        if ((cls == BasicTypes.Int || cls == BasicTypes.Float || cls == BasicTypes.Decimal ||
+                             cls == BasicTypes.Bool || cls == BasicTypes.Str || cls == BasicTypes.List || cls == BasicTypes.Dict) &&
+                            clsPat.Keyword.Count == 0 && clsPat.Positional.Count == 1)
+                        {
+                            return TryMatchPattern(evalScope, clsPat.Positional[0], subject, bindings);
+                        }
+
+                        if (clsPat.Positional.Count > 0)
+                        {
+                            List<string> attrNames = new List<string>();
+                            if (cls.TryGetValue("__MATCH_ARGS__", out ScriptVariable matchArgsVar) &&
+                                matchArgsVar.Value != null &&
+                                matchArgsVar.Value.TryObject?.ClassType == BasicTypes.List)
+                            {
+                                foreach (var item in ScriptList.AsCSharp(matchArgsVar.Value.TryObject))
+                                {
+                                    if (item.TryObject?.ClassType == BasicTypes.Str)
+                                        attrNames.Add(ScriptStr.AsCSharp(item.TryObject));
+                                }
+                            }
+                            else if (cls.Body != null)
+                            {
+                                foreach (var bodyItem in cls.Body)
+                                {
+                                    if (bodyItem is VariableDefinitionNode vd && vd.Names.Count > 0)
+                                        attrNames.Add(vd.Names[0]);
+                                    else if (bodyItem is ScriptVariable sv)
+                                        attrNames.Add(sv.Name);
+                                }
+                            }
+
+                            if (clsPat.Positional.Count > attrNames.Count)
+                                return false;
+
+                            AccessibilityLevel accessLevel = evalScope.ContainsScope(obj.ClassType.Scope)
+                                ? AccessibilityLevel.Private
+                                : AccessibilityLevel.Public;
+
+                            for (int i = 0; i < clsPat.Positional.Count; i++)
+                            {
+                                if (!obj.TryGetValue(attrNames[i], out ScriptVariable attrVar) || accessLevel < attrVar.Level)
+                                    return false;
+                                ScriptValue attrVal = attrVar.GetValueReference(obj, accessLevel).Ref;
+                                if (!TryMatchPattern(evalScope, clsPat.Positional[i], attrVal, bindings))
+                                    return false;
+                            }
+                        }
+
+                        AccessibilityLevel kwAccessLevel = evalScope.ContainsScope(obj.ClassType.Scope)
+                            ? AccessibilityLevel.Private
+                            : AccessibilityLevel.Public;
+
+                        for (int i = 0; i < clsPat.Keyword.Count; i++)
+                        {
+                            string attrName = clsPat.Keyword[i].Item1;
+                            if (!obj.TryGetValue(attrName, out ScriptVariable attrVar) || kwAccessLevel < attrVar.Level)
+                                return false;
+                            ScriptValue attrVal = attrVar.GetValueReference(obj, kwAccessLevel).Ref;
+                            if (!TryMatchPattern(evalScope, clsPat.Keyword[i].Item2, attrVal, bindings))
+                                return false;
+                        }
+                        return true;
+                    }
+
+                default:
+                    return false;
+            }
         }
 
         private static ScriptObject FindThisFromScope(ScriptScope interpretScope)
@@ -1460,6 +1738,8 @@ namespace HanabiLangLib.Interprets
 
         public static ValueReference InterpretExpression(ScriptScope interpretScope, AstNode node)
         {
+            try
+            {
             switch (node)
             {
                 case ExpressionNode realNode:
@@ -1504,9 +1784,23 @@ namespace HanabiLangLib.Interprets
                                 throw new SystemException("Function cannot use operator '.'");
                             }
 
-                            if (realNode.Right is VariableReferenceNode)
+                            if (realNode.Right is VariableReferenceNode vr)
                             {
-                                return VariableReference((VariableReferenceNode)realNode.Right, left,
+                                if (left.Value is ScriptObject dictObj && dictObj.IsTypeOrSubOf(BasicTypes.Dict) && !dictObj.TryGetValue(vr.Name, out _))
+                                {
+                                    var dict = ScriptDict.AsCSharp(dictObj);
+                                    var keyVal = new ScriptValue(vr.Name);
+                                    return new ValueReference(
+                                        () =>
+                                        {
+                                            if (dict.TryGetValue(keyVal, out var val))
+                                                return val;
+                                            throw new KeyNotFoundException($"Key '{vr.Name}' not found in Dict");
+                                        },
+                                        x => { dict[keyVal] = x; }
+                                    );
+                                }
+                                return VariableReference(vr, left,
                                     leftScope, accessLevel, isStaticAccess);
                             }
                             else if (realNode.Right is FnReferenceCallNode)
@@ -1638,12 +1932,13 @@ namespace HanabiLangLib.Interprets
                 case InterpolatedStringNode realNode:
                     {
                         StringBuilder text = new StringBuilder();
-                        var interpolatedNodes = realNode.CloneInterpolatedNodes();
+                        var interpolatedNodes = realNode.InterpolatedNodes;
+                        int nodeIdx = 0;
                         foreach (string str in realNode.Texts)
                         {
                             if (str == null)
                             {
-                                text.Append(InterpretExpression(interpretScope, interpolatedNodes.Dequeue()).Ref.ToString());
+                                text.Append(InterpretExpression(interpretScope, interpolatedNodes[nodeIdx++]).Ref.ToString());
                             }
                             else
                             {
@@ -1654,20 +1949,47 @@ namespace HanabiLangLib.Interprets
                     }
                 case UnaryNode realNode:
                     {
+                        string op = realNode.Operator;
+                        if (op == "^++" || op == "^--" || op == "++$" || op == "--$")
+                        {
+                            ValueReference valRef = InterpretExpression(interpretScope, realNode.Node);
+                            ScriptValue val = valRef.Ref;
+                            ScriptObject obj = val.TryObject;
+                            bool isInc = op == "^++" || op == "++$";
+                            bool isPrefix = op[0] == '^';
+                            if (obj != null && obj.ClassType == BasicTypes.Int)
+                            {
+                                long cur = ScriptInt.AsCSharp(obj);
+                                ScriptValue nextVal = new ScriptValue(isInc ? cur + 1 : cur - 1);
+                                valRef.Ref = nextVal;
+                                return new ValueReference(isPrefix ? nextVal : val);
+                            }
+                            if (obj != null && obj.ClassType == BasicTypes.Float)
+                            {
+                                double cur = ScriptFloat.AsCSharp(obj);
+                                ScriptValue nextVal = new ScriptValue(isInc ? cur + 1 : cur - 1);
+                                valRef.Ref = nextVal;
+                                return new ValueReference(isPrefix ? nextVal : val);
+                            }
+                            if (obj != null && obj.ClassType == BasicTypes.Decimal)
+                            {
+                                decimal cur = ScriptDecimal.AsCSharp(obj);
+                                ScriptValue nextVal = new ScriptValue(isInc ? cur + 1 : cur - 1);
+                                valRef.Ref = nextVal;
+                                return new ValueReference(isPrefix ? nextVal : val);
+                            }
+                            switch (op)
+                            {
+                                case "^++": return new ValueReference(ScriptValue.PrefixIncrement(val));
+                                case "^--": return new ValueReference(ScriptValue.PrefixDecrement(val));
+                                case "++$": return new ValueReference(ScriptValue.PostfixIncrement(val));
+                                default: return new ValueReference(ScriptValue.PostfixDecrement(val));
+                            }
+                        }
+
                         ScriptValue value = InterpretExpression(interpretScope, realNode.Node).Ref;
 
-                        //if (realNode.Operator == "+")
-                        //    return new ValueReference(+value);
-                        //else if (realNode.Operator == "!")
-                        //    return new ValueReference(ScriptValue.Not(value));
-                        //else if (realNode.Operator == "-")
-                        //    return new ValueReference(-value);
-                        //else if (realNode.Operator == "*")
-                        //    return new ValueReference(ScriptValue.OperatorSingleUnzip(value));
-                        //else
-                        //    throw new SystemException($"Unexpected Unary Operator: {realNode.Operator}");
-
-                        switch (realNode.Operator)
+                        switch (op)
                         {
                             case "~":
                                 return new ValueReference(ScriptValue.BitNot(value));
@@ -1679,16 +2001,8 @@ namespace HanabiLangLib.Interprets
                                 return new ValueReference(ScriptValue.Negative(value));
                             case "*":
                                 return new ValueReference(ScriptValue.OperatorSingleUnzip(value));
-                            case "^++":
-                                return new ValueReference(ScriptValue.PrefixIncrement(value));
-                            case "^--":
-                                return new ValueReference(ScriptValue.PrefixDecrement(value));
-                            case "++$":
-                                return new ValueReference(ScriptValue.PostfixIncrement(value));
-                            case "--$":
-                                return new ValueReference(ScriptValue.PostfixDecrement(value));
                             default:
-                                throw new SystemException($"Unexpected Unary Operator: {realNode.Operator}");
+                                throw new SystemException($"Unexpected Unary Operator: {op}");
                         }
                     }
                 case VariableReferenceNode realNode:
@@ -1748,9 +2062,23 @@ namespace HanabiLangLib.Interprets
                         obj.ClassType.Scope.Variables.TryGetValue(ScriptClass.GET_INDEXER, out ScriptVariable getFn);
                         obj.ClassType.Scope.Variables.TryGetValue(ScriptClass.SET_INDEXER, out ScriptVariable setFn);
 
-                        if ((getFn != null && getFn.Value.IsFunction) || (setFn != null && setFn.Value.IsFunction))
+                        bool hasGet = getFn != null && getFn.Value.IsFunction;
+                        bool hasSet = setFn != null && setFn.Value.IsFunction;
+                        if (hasGet || hasSet)
                         {
-                            return new ValueReference(() => getFn.Value.TryFunction.Call(obj, indexer), x => setFn.Value.TryFunction.Call(obj, indexer, x));
+                            return new ValueReference(
+                                () =>
+                                {
+                                    if (!hasGet)
+                                        throw new SystemException("Indexer cannot be read");
+                                    return getFn.Value.TryFunction.Call(obj, indexer);
+                                },
+                                x =>
+                                {
+                                    if (!hasSet)
+                                        throw new SystemException("Indexer cannot be written");
+                                    setFn.Value.TryFunction.Call(obj, indexer, x);
+                                });
                         }
                         else
                         {
@@ -1824,13 +2152,18 @@ namespace HanabiLangLib.Interprets
                     {
                         ScriptValue result = null;
                         Exception catchedException = null;
+                        suppressInterpretExceptionDepth++;
                         try
                         {
                             result = InterpretExpression(interpretScope, realNode.Expression).Ref;
                         }
                         catch (Exception _ex)
                         {
-                            catchedException = _ex;
+                            catchedException = _ex is InterpretException ? (_ex.InnerException ?? _ex) : _ex;
+                        }
+                        finally
+                        {
+                            suppressInterpretExceptionDepth--;
                         }
                         if (realNode.DefaultValue != null)
                         {
@@ -1843,6 +2176,24 @@ namespace HanabiLangLib.Interprets
                     }
                 default:
                     throw new SystemException("Unexcepted interpret expression: " + node.NodeName);
+            }
+            }
+            catch (InterpretException)
+            {
+                throw;
+            }
+            catch (HanibiException hex)
+            {
+                if (suppressInterpretExceptionDepth > 0)
+                    throw;
+                string msg = string.IsNullOrEmpty(hex.Message) ? hex.ExceptionObject.ClassType.Name : hex.Message;
+                throw new InterpretException(msg, node, hex);
+            }
+            catch (Exception ex)
+            {
+                if (suppressInterpretExceptionDepth > 0)
+                    throw;
+                throw new InterpretException(ex.Message, node, ex);
             }
         }
     }

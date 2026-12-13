@@ -14,12 +14,12 @@ namespace HanabiLangLib.Interprets
         public ScriptType Type { get; private set; }
         public Interpreter ParentInterpreter { get; private set; }
 
-        private ScriptScope(ScriptType type)
+        private ScriptScope(ScriptType type, int capacity = 0)
         {
             this.Type = type;
             this.Parent = null;
             this.ParentInterpreter = null;
-            this.Variables = new Dictionary<string, ScriptVariable>();
+            this.Variables = capacity > 0 ? new Dictionary<string, ScriptVariable>(capacity) : new Dictionary<string, ScriptVariable>();
         }
 
         public ScriptScope(ScriptType type, Interpreter parentInterpreter) : this(type)
@@ -29,6 +29,12 @@ namespace HanabiLangLib.Interprets
         }
 
         public ScriptScope(ScriptType type, ScriptScope parentScope) : this(type)
+        {
+            this.Parent = parentScope;
+            this.ParentInterpreter = parentScope == null ? null : parentScope.ParentInterpreter;
+        }
+
+        internal ScriptScope(ScriptType type, ScriptScope parentScope, int capacity) : this(type, capacity)
         {
             this.Parent = parentScope;
             this.ParentInterpreter = parentScope == null ? null : parentScope.ParentInterpreter;

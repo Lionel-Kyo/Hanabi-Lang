@@ -24,7 +24,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 ScriptObject _this = args[0].TryObject;
                 Exception exception = AsCSharp(_this).Item2;
-                return exception == null ? new ScriptValue() : new ScriptValue(BasicTypes.Exception.Create(exception));
+                return exception == null ? ScriptValue.Null : new ScriptValue(BasicTypes.CreateExceptionObject(exception));
             }, null, false, null);
 
             this.AddFunction(TO_STR, new List<FnParameter>()

@@ -14,6 +14,12 @@ namespace HanabiLangLib.Parses.Nodes
         public int Pos { get; protected set; }
         public int Line { get; protected set; }
 
+        public void SetLocation(int pos, int line)
+        {
+            this.Pos = pos;
+            this.Line = line;
+        }
+
         public string NodeName
         {
             get

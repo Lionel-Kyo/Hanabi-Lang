@@ -19,6 +19,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
     {
         public string Name { get; private set; }
         public HashSet<ScriptClass> DataTypes { get; private set; }
+        internal ScriptClass[] DataTypesArray { get; private set; }
         public ScriptValue DefaultValue { get; private set; }
         public bool IsMultiArgs { get; private set; }
 
@@ -26,6 +27,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         {
             this.Name = name;
             this.DataTypes = dataTypes;
+            this.DataTypesArray = dataTypes?.ToArray();
             this.DefaultValue = defaultValue;
             this.IsMultiArgs = multipleArguments;
         }
@@ -52,18 +54,35 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public FnTempParameter(FnParameter fnParameter)
         {
             this.IsMultiArgs = fnParameter.IsMultiArgs;
-            this.DataTypes = fnParameter.DataTypes?.ToArray();
+            this.DataTypes = fnParameter.DataTypesArray;
             this.Value = fnParameter.DefaultValue;
+        }
+
+        public static bool CheckType(ScriptClass[] dataTypes, ScriptValue value)
+        {
+            if (value.TryFunction != null)
+            {
+                for (int i = 0; i < dataTypes.Length; i++)
+                {
+                    if (dataTypes[i] == BasicTypes.FunctionClass)
+                        return true;
+                }
+            }
+            ScriptObject obj = value.TryObject;
+            if (obj != null)
+            {
+                for (int i = 0; i < dataTypes.Length; i++)
+                {
+                    if (obj.IsTypeOrSubOf(dataTypes[i]))
+                        return true;
+                }
+            }
+            return false;
         }
 
         public bool CheckType(ScriptValue value)
         {
-            if (value.TryFunction != null && this.DataTypes.Contains(BasicTypes.FunctionClass))
-                return true;
-            ScriptObject obj = value.TryObject;
-            if (obj != null && Array.FindIndex(DataTypes, type => obj.IsTypeOrSubOf(type)) >= 0)
-                return true;
-            return false;
+            return CheckType(this.DataTypes, value);
         }
     }
 
@@ -94,8 +113,17 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             this.Level = level;
             // Number of arguments with no default value
             this.MinArgs = this.Parameters.Count(x => x.DefaultValue == null);
-            if (parameters.Count > 1 && parameters.Skip(1).Any(p => p.Name == parameters[0].Name))
-                throw new SystemException("Parameter name cannot be the same");
+            if (parameters.Count > 1)
+            {
+                for (int i = 0; i < parameters.Count - 1; i++)
+                {
+                    for (int j = i + 1; j < parameters.Count; j++)
+                    {
+                        if (parameters[i].Name == parameters[j].Name)
+                            throw new SystemException($"Parameter name '{parameters[i].Name}' cannot be duplicated");
+                    }
+                }
+            }
         }
 
         internal ScriptFn(List<FnParameter> parameters, ScriptScope scope, BasicFns.ScriptFnType fn, bool isStatic, AccessibilityLevel level) :
@@ -127,6 +155,42 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public ScriptFns(string name, params ScriptFn[] fns)
             : this(name, (IEnumerable<ScriptFn>)fns)
         {
+        }
+
+        public static ScriptFns Create(string name, BasicFns.ScriptFnType fn, params string[] paramNames)
+        {
+            var parameters = new List<FnParameter>(paramNames.Length);
+            for (int i = 0; i < paramNames.Length; i++)
+                parameters.Add(new FnParameter(paramNames[i]));
+            return new ScriptFns(name, new ScriptFn(parameters, (ScriptScope)null, fn, true, AccessibilityLevel.Public));
+        }
+
+        public static ScriptFns Create(string name, Delegate fn)
+        {
+            var result = new ScriptFns(name);
+            return result.AddOverload(fn);
+        }
+
+        public static ScriptFns CreateVariadic(string name, BasicFns.ScriptFnType fn, string paramName = "args")
+        {
+            var parameters = new List<FnParameter> { new FnParameter(paramName, multipleArguments: true) };
+            return new ScriptFns(name, new ScriptFn(parameters, (ScriptScope)null, fn, true, AccessibilityLevel.Public));
+        }
+
+        public ScriptFns AddOverload(BasicFns.ScriptFnType fn, params string[] paramNames)
+        {
+            var parameters = new List<FnParameter>(paramNames.Length);
+            for (int i = 0; i < paramNames.Length; i++)
+                parameters.Add(new FnParameter(paramNames[i]));
+            this.AddFn(new ScriptFn(parameters, (ScriptScope)null, fn, true, AccessibilityLevel.Public), true);
+            return this;
+        }
+
+        public ScriptFns AddOverload(Delegate fn)
+        {
+            var scriptFn = BuildInClasses.ToScriptFn(fn.Method, fn.Target);
+            this.AddFn(new ScriptFn(scriptFn.Item1, (ScriptScope)null, scriptFn.Item2, true, AccessibilityLevel.Public), true);
+            return this;
         }
 
         public int IndexOfOverridableFn(ScriptFn fn) => this.Fns.FindIndex(x =>
@@ -168,6 +232,73 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 if (minLevel >= fn.Level)
                     AddFn(fn, addOverridable);
             }
+        }
+
+        private static List<ScriptValue> InterpretPositionalArgs(ScriptScope currentScope, ScriptObject _this, List<AstNode> args)
+        {
+            int count = (_this != null ? 1 : 0) + (args != null ? args.Count : 0);
+            List<ScriptValue> resultArgs = new List<ScriptValue>(count);
+            if (_this != null)
+                resultArgs.Add(new ScriptValue(_this));
+            if (args != null)
+            {
+                for (int i = 0; i < args.Count; i++)
+                {
+                    ScriptValue value = Interpreter.InterpretExpression(currentScope, args[i]).Ref;
+                    if (value.IsUnzipable)
+                        resultArgs.AddRange(value.TryUnzipable);
+                    else
+                        resultArgs.Add(value);
+                }
+            }
+            return resultArgs;
+        }
+
+        private ScriptValue CallFastSingle(ScriptFn fn, List<ScriptValue> evalArgs)
+        {
+            int paramCount = fn.Parameters.Count;
+            if (evalArgs.Count < fn.MinArgs || evalArgs.Count > paramCount)
+            {
+                throw new NotImplementedException($"Match function call for {this.Name} does not exist\n" +
+                    $"Avaliable Functions: {string.Join(", ", this.Fns.Select(_fn => '(' + string.Join(", ", _fn.Parameters.Select(_params => _params.DataTypes == null ? "any" : string.Join(" | ", _params.DataTypes.Select(_type => _type.Name)))) + ')'))}");
+            }
+
+            for (int i = 0; i < evalArgs.Count; i++)
+            {
+                var dataTypes = fn.Parameters[i].DataTypesArray;
+                if (dataTypes != null && !FnTempParameter.CheckType(dataTypes, evalArgs[i]))
+                {
+                    throw new NotImplementedException($"Match function call for {this.Name} does not exist\n" +
+                        $"Avaliable Functions: {string.Join(", ", this.Fns.Select(_fn => '(' + string.Join(", ", _fn.Parameters.Select(_params => _params.DataTypes == null ? "any" : string.Join(" | ", _params.DataTypes.Select(_type => _type.Name)))) + ')'))}");
+                }
+            }
+
+            for (int i = evalArgs.Count; i < paramCount; i++)
+            {
+                evalArgs.Add(fn.Parameters[i].DefaultValue);
+            }
+
+            if (fn.IsBuildIn)
+                return fn.BuildInFn(evalArgs);
+
+            var fnScope = new ScriptScope(fn, fn.Scope, paramCount);
+            for (int i = 0; i < paramCount; i++)
+            {
+                string paramName = fn.Parameters[i].Name;
+                fnScope.Variables[paramName] = new ScriptVariable(paramName, null, evalArgs[i], false, false, AccessibilityLevel.Private);
+            }
+            return ExecuteBody(fn, fnScope);
+        }
+
+        internal virtual ScriptValue CallFromAst(ScriptScope scope, ScriptObject _this, List<AstNode> args, Dictionary<string, AstNode> keyArgs)
+        {
+            if (this.Fns.Count == 1 && (keyArgs == null || keyArgs.Count == 0) && !this.Fns[0].HasMultiArgs)
+            {
+                var evalArgs = InterpretPositionalArgs(scope, _this, args);
+                return CallFastSingle(this.Fns[0], evalArgs);
+            }
+            var info = FindCallableInfo(scope, _this, args, keyArgs);
+            return Call(info);
         }
 
         private static Tuple<List<ScriptValue>, Dictionary<string, ScriptValue>> InterpretArgs(ScriptScope currentScope, ScriptObject _this, List<AstNode> args, Dictionary<string, AstNode> keyArgs)
@@ -373,6 +504,24 @@ namespace HanabiLangLib.Interprets.ScriptTypes
 
         public virtual ScriptValue Call(ScriptObject _this, params ScriptValue[] value)
         {
+            if (this.Fns.Count == 1 && !this.Fns[0].HasMultiArgs)
+            {
+                int count = (_this != null ? 1 : 0) + (value != null ? value.Length : 0);
+                List<ScriptValue> evalArgs = new List<ScriptValue>(count);
+                if (_this != null)
+                    evalArgs.Add(new ScriptValue(_this));
+                if (value != null)
+                {
+                    for (int i = 0; i < value.Length; i++)
+                    {
+                        if (value[i].IsUnzipable)
+                            evalArgs.AddRange(value[i].TryUnzipable);
+                        else
+                            evalArgs.Add(value[i]);
+                    }
+                }
+                return CallFastSingle(this.Fns[0], evalArgs);
+            }
             var fnInfo = FindCallableInfo(_this, value);
             return Call(fnInfo.Item1, fnInfo.Item2);
         }
@@ -381,41 +530,28 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         {
             if (fn.IsBuildIn)
             {
-                List<ScriptValue> valueArgs = args.Select(arg => arg.Value).ToList();
+                List<ScriptValue> valueArgs = new List<ScriptValue>(args.Count);
+                for (int i = 0; i < args.Count; i++)
+                    valueArgs.Add(args[i].Value);
                 return fn.BuildInFn(valueArgs);
             }
 
-            // if it is a object call, set the scope to object
-            // else if it is a static class call or it is a normal scope call, set the scope to the class scope / normal scope
-            // ScriptScope parentScope = _this == null ? fn.Scope : _this.Scope;
-            ScriptScope parentScope = fn.Scope;
-            /*ScriptScope parentScope = fn.Scope;
-            if (_this != null)
+            var fnScope = new ScriptScope(fn, fn.Scope, args.Count);
+            for (int i = 0; i < args.Count; i++)
             {
-                parentScope = _this.Scope.Copy();
-                parentScope.Parent = _this.Scope.ClassScope;
-            }*/
-
-            var fnScope = new ScriptScope(fn, parentScope);
-
-            foreach (var variable in args)
-            {
-                fnScope.Variables[variable.Name] = variable;
+                fnScope.Variables[args[i].Name] = args[i];
             }
 
+            return ExecuteBody(fn, fnScope);
+        }
 
+        private static ScriptValue ExecuteBody(ScriptFn fn, ScriptScope fnScope)
+        {
             foreach (var node in fn.Body)
             {
-                if (node is ReturnNode)
+                if (node is ReturnNode returnNode)
                 {
-                    var returnNode = (ReturnNode)node;
-
-                    if (returnNode.Value != null)
-                    {
-                        var value = Interpreter.InterpretExpression(fnScope, returnNode.Value);
-                        return value.Ref;
-                    }
-                    return ScriptValue.Null;
+                    return Interpreter.EvaluateReturn(fnScope, returnNode);
                 }
                 if (Interpreter.IsStatementNode(node))
                 {
@@ -430,7 +566,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                     Interpreter.InterpretChild(fnScope, node, false);
                 }
             }
-            return new ScriptValue();
+            return ScriptValue.Null;
         }
 
         public override string ToString()
@@ -444,12 +580,28 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public ScriptObject BoundObject { get; private set; }
         public AccessibilityLevel AccessLevel { get; private set; }
 
-        public ScriptBoundFns(ScriptFns scriptFns, ScriptObject scriptObject, AccessibilityLevel accessLevel) : base(scriptFns.Name, scriptFns.Fns.Where(fn => accessLevel >= fn.Level))
+        public ScriptBoundFns(ScriptFns scriptFns, ScriptObject scriptObject, AccessibilityLevel accessLevel) : base(scriptFns.Name, FilterFns(scriptFns.Fns, accessLevel))
         {
             this.BoundObject = scriptObject;
             this.AccessLevel = accessLevel;
             if (this.Fns.Count <= 0)
                 throw new SystemException($"No suitable function for {AccessLevel} access");
+        }
+
+        private static List<ScriptFn> FilterFns(List<ScriptFn> source, AccessibilityLevel accessLevel)
+        {
+            var result = new List<ScriptFn>(source.Count);
+            for (int i = 0; i < source.Count; i++)
+            {
+                if (accessLevel >= source[i].Level)
+                    result.Add(source[i]);
+            }
+            return result;
+        }
+
+        internal override ScriptValue CallFromAst(ScriptScope scope, ScriptObject _this, List<AstNode> args, Dictionary<string, AstNode> keyArgs)
+        {
+            return base.CallFromAst(scope, this.BoundObject, args, keyArgs);
         }
 
         internal override Tuple<ScriptFn, List<ScriptVariable>> FindCallableInfo(ScriptScope scope, ScriptObject _this, List<AstNode> args, Dictionary<string, AstNode> keyArgs)

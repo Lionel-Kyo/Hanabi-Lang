@@ -1,4 +1,4 @@
-﻿using HanabiLangLib.Parses;
+using HanabiLangLib.Parses;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -372,7 +372,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} && {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} && {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_MULTIPLY, new List<FnParameter>()
@@ -401,7 +401,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} && {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} && {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_EQUALS, new List<FnParameter>()
@@ -412,7 +412,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
-                if (_other.IsTypeOrSubOf(BasicTypes.Str))
+                if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Str))
                     return new ScriptValue(AsCSharp(_this).Equals(AsCSharp(_other)));
                 return new ScriptValue(false);
             });
@@ -424,14 +424,16 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
-                if (_other.IsTypeOrSubOf(BasicTypes.Str))
+                if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Str))
                     return new ScriptValue(!AsCSharp(_this).Equals(AsCSharp(_other)));
                 return new ScriptValue(true);
             });
         }
 
         public override ScriptObject Create() => new ScriptObject(this, "");
-        public ScriptObject Create(string value) => new ScriptObject(this, value);
+        private ScriptObject emptyString;
+        private ScriptObject EmptyString => emptyString ?? (emptyString = new ScriptObject(this, ""));
+        public ScriptObject Create(string value) => string.IsNullOrEmpty(value) ? EmptyString : new ScriptObject(this, value);
         public ScriptObject Create(StringBuilder value) => new ScriptObject(this, value.ToString());
         public ScriptObject Create(char value) => new ScriptObject(this, value.ToString());
 

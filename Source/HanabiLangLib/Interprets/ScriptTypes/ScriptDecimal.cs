@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -148,7 +148,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} + {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} + {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_MINUS, new List<FnParameter>()
@@ -178,7 +178,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} - {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} - {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_MULTIPLY, new List<FnParameter>()
@@ -208,7 +208,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} * {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} * {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_DIVIDE, new List<FnParameter>()
@@ -238,7 +238,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} / {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} / {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_MODULO, new List<FnParameter>()
@@ -268,7 +268,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} % {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} % {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_POWER, new List<FnParameter>()
@@ -298,7 +298,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} ** {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} ** {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_LESS, new List<FnParameter>()
@@ -328,7 +328,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} < {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} < {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_LESS_EQUALS, new List<FnParameter>()
@@ -358,7 +358,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} <= {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} <= {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_LARGER, new List<FnParameter>()
@@ -388,7 +388,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} > {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} > {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_LARGER_EQUALS, new List<FnParameter>()
@@ -418,7 +418,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} > {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} > {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_EQUALS, new List<FnParameter>()
@@ -429,7 +429,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
-                if (_other.IsTypeOrSubOf(BasicTypes.Decimal))
+                if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Decimal))
                     return new ScriptValue(AsCSharp(_this) == AsCSharp(_other));
                 return new ScriptValue(false);
             });
@@ -441,7 +441,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
-                if (_other.IsTypeOrSubOf(BasicTypes.Decimal))
+                if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Decimal))
                     return new ScriptValue(AsCSharp(_this) != AsCSharp(_other));
                 return new ScriptValue(true);
             });

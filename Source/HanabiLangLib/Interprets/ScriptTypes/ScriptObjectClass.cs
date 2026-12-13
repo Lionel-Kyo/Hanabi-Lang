@@ -17,7 +17,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 new FnParameter("other"),
             }, args =>
             {
-                return new ScriptValue(object.ReferenceEquals(args[0], args[1]));
+                return new ScriptValue(object.ReferenceEquals(args[0].Value, args[1].Value));
             });
             AddFunction("ToStr", new List<FnParameter>() { new FnParameter("this"), },
             args =>

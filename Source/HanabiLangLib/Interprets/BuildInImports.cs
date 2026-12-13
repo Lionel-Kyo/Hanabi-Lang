@@ -20,6 +20,7 @@ namespace HanabiLangLib.Interprets
             Classes["Iterable"] = BasicTypes.Iterable;
             Classes["FnEvent"] = BasicTypes.FnEvent;
             Classes["Json5"] = BasicTypes.Json5;
+            Classes["TimeSpan"] = BasicTypes.TimeSpan;
             Classes["DateTime"] = BasicTypes.DateTime;
         }
     }

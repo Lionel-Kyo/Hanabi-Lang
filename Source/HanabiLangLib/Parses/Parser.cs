@@ -19,7 +19,6 @@ namespace HanabiLangLib.Parses
     public class Parser
     {
         private const bool DISABLE_ARROW_IF = true;
-        private const bool DISABLE_ARROW_SWITCH = true;
         private const bool DISABLE_ARROW_LOOP = true;
 
         private List<Token> tokens { get; set; }
@@ -28,7 +27,21 @@ namespace HanabiLangLib.Parses
 
         private bool HasToken => this.currentTokenIndex < this.tokens.Count;
         private Token CurrentToken => this.tokens[this.currentTokenIndex];
-        private Token LastToken => this.tokens[this.currentTokenIndex - 1];
+        private Token LastToken => this.currentTokenIndex > 0 ? this.tokens[this.currentTokenIndex - 1] : null;
+
+        private static T WithLoc<T>(T node, Token token) where T : AstNode
+        {
+            if (token != null)
+                node.SetLocation(token.Pos, token.Line);
+            return node;
+        }
+
+        private static T WithLoc<T>(T node, AstNode source) where T : AstNode
+        {
+            if (source != null)
+                node.SetLocation(source.Pos, source.Line);
+            return node;
+        }
 
         private Stack<ParseScope> parseScopes;
 
@@ -58,15 +71,7 @@ namespace HanabiLangLib.Parses
 
         public static string ExceptionToString(Exception ex)
         {
-            StringBuilder result = new StringBuilder();
-            for (Exception exception = ex; exception != null; exception = exception.InnerException)
-            {
-                if (exception is HanibiException)
-                    result.AppendLine($"Unhandled Exception ({((HanibiException)exception).ExceptionObject.ClassType.Name}): {exception.Message}");
-                else
-                    result.AppendLine($"Unhandled Exception ({exception.GetType().Name}): {exception.Message}");
-            }
-            return result.ToString();
+            return Interpreter.ExceptionToString(ex);
         }
 
         // Expressions
@@ -218,14 +223,14 @@ namespace HanabiLangLib.Parses
                             case "*":
                                 {
                                     var expression = this.TermDot(skipIndexer, skipArrowFn);
-                                    return new UnaryNode(expression, currentToken.Raw);
+                                    return WithLoc(new UnaryNode(expression, currentToken.Raw), currentToken);
                                 }
                              // Prefix increment/decrement
                             case "++":
                             case "--":
                                 {
                                     var expression = this.TermDot(skipIndexer, skipArrowFn);
-                                    return new UnaryNode(expression, $"^{currentToken.Raw}");
+                                    return WithLoc(new UnaryNode(expression, $"^{currentToken.Raw}"), currentToken);
                                 }
                             default:
                                 throw new ParseException(
@@ -259,7 +264,7 @@ namespace HanabiLangLib.Parses
 
                         var listNode = isAllConstNode ? 
                             new InterpretedListNode(new ScriptValue(elements.Select(n => ((ConstValueNode)n).Value).ToList()), currentToken.Pos, currentToken.Line) : 
-                            (AstNode)new ListNode(elements);
+                            (AstNode)WithLoc(new ListNode(elements), currentToken);
 
                         return CheckIndexerAccess(listNode);
                     }
@@ -272,7 +277,18 @@ namespace HanabiLangLib.Parses
                         bool isAllConstNode = true;
                         while (this.HasToken && CurrentToken.Type != TokenType.CLOSE_CURLY_BRACKET)
                         {
-                            AstNode key = this.Expression();
+                            AstNode key;
+                            if (CurrentToken.Type == TokenType.IDENTIFIER &&
+                                this.currentTokenIndex + 1 < this.tokens.Count &&
+                                this.tokens[this.currentTokenIndex + 1].Type == TokenType.COLON)
+                            {
+                                Token keyTok = this.Expect(TokenType.IDENTIFIER);
+                                key = new ConstValueNode(new ScriptValue(keyTok.Raw), keyTok.Pos, keyTok.Line);
+                            }
+                            else
+                            {
+                                key = this.Expression();
+                            }
                             this.Expect(TokenType.COLON);
                             AstNode value = this.Expression();
                             keyValues.Add(Tuple.Create(key, value));
@@ -289,9 +305,20 @@ namespace HanabiLangLib.Parses
 
                         this.Expect(TokenType.CLOSE_CURLY_BRACKET);
 
-                        var dictNode = isAllConstNode ?
-                            new InterpretedDictNode(new ScriptValue(keyValues.Select(kv => Tuple.Create(((ConstValueNode)kv.Item1).Value, ((ConstValueNode)kv.Item2).Value)).ToDictionary(kv => kv.Item1, kv => kv.Item2)), currentToken.Pos, currentToken.Line) :
-                            (AstNode)new DictNode(keyValues);
+                        AstNode dictNode;
+                        if (isAllConstNode)
+                        {
+                            var constDict = new Dictionary<ScriptValue, ScriptValue>(keyValues.Count);
+                            foreach (var kv in keyValues)
+                            {
+                                constDict[((ConstValueNode)kv.Item1).Value] = ((ConstValueNode)kv.Item2).Value;
+                            }
+                            dictNode = new InterpretedDictNode(new ScriptValue(constDict), currentToken.Pos, currentToken.Line);
+                        }
+                        else
+                        {
+                            dictNode = WithLoc(new DictNode(keyValues), currentToken);
+                        }
 
                         return dictNode;
                     }
@@ -321,17 +348,17 @@ namespace HanabiLangLib.Parses
                 {
                     var currentToken = CurrentToken;
                     this.Expect(TokenType.OPERATOR);
-                    left = new UnaryNode(left, $"{currentToken.Raw}$");
+                    left = WithLoc(new UnaryNode(left, $"{currentToken.Raw}$"), currentToken);
                 }
                 else if (CurrentToken.Type == TokenType.DOT)
                 {
-                    this.Expect(TokenType.DOT);
-                    left = new ExpressionNode(left, this.Factor(skipIndexer, skipArrowFn), ".");
+                    var dotToken = this.Expect(TokenType.DOT);
+                    left = WithLoc(new ExpressionNode(left, this.Factor(skipIndexer, skipArrowFn), "."), dotToken);
                 }
                 else if (CurrentToken.Type == TokenType.QUESTION_DOT)
                 {
-                    this.Expect(TokenType.QUESTION_DOT);
-                    left = new ExpressionNode(left, this.Factor(skipIndexer, skipArrowFn), "?.");
+                    var dotToken = this.Expect(TokenType.QUESTION_DOT);
+                    left = WithLoc(new ExpressionNode(left, this.Factor(skipIndexer, skipArrowFn), "?."), dotToken);
                 }
                 // Function call
                 else if (CurrentToken.Type == TokenType.OPEN_ROUND_BRACKET || CurrentToken.Type == TokenType.QUESTION_OPEN_ROUND_BRACKET)
@@ -356,7 +383,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermDot(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermDot(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -371,7 +398,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermArithmetic1(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermArithmetic1(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -386,7 +413,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermArithmetic2(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermArithmetic2(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -400,7 +427,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermArithmetic3(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermArithmetic3(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -417,7 +444,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermShift(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermShift(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -432,7 +459,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermComparative(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermComparative(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -447,7 +474,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermEqual(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermEqual(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -462,7 +489,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermBitwiseAnd(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermBitwiseAnd(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -477,7 +504,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermXor(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermXor(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -492,7 +519,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermBitwiseOr(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermBitwiseOr(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -507,7 +534,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermAnd(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermAnd(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -522,7 +549,7 @@ namespace HanabiLangLib.Parses
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = new ExpressionNode(left, this.TermOr(skipIndexer, skipArrowFn), currentToken.Raw);
+                left = WithLoc(new ExpressionNode(left, this.TermOr(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -531,7 +558,7 @@ namespace HanabiLangLib.Parses
         private AstNode Expression(bool skipIndexer = false, bool skipEquals = false, bool skipArrowFn = false)
         {
             if (!HasToken)
-                throw new ParseFormatNotCompleteException("Format is not complete", this.tokens[this.currentTokenIndex - 1]);
+                throw new ParseFormatNotCompleteException("Format is not complete", LastToken);
 
             var left = this.TermNullCoalescing(skipIndexer, skipArrowFn);
 
@@ -549,7 +576,7 @@ namespace HanabiLangLib.Parses
                 var consequent = this.Expression();
                 this.Expect(TokenType.COLON);
                 var alternative = this.Expression();
-                left = new TernaryNode(condition, consequent, alternative);
+                left = WithLoc(new TernaryNode(condition, consequent, alternative), currentToken);
             }
 
             if (this.HasToken &&
@@ -557,16 +584,16 @@ namespace HanabiLangLib.Parses
             {
                 this.Expect(TokenType.OPERATOR);
 
-                return new VariableAssignmentNode(left, new ExpressionNode(left, this.Expression(), currentRaw.TrimEnd('=')));
+                return WithLoc(new VariableAssignmentNode(left, WithLoc(new ExpressionNode(left, this.Expression(), currentRaw.TrimEnd('=')), currentToken)), currentToken);
             }
 
             if (!skipEquals && currentToken.Type == TokenType.EQUALS)
             {
                 this.Expect(TokenType.EQUALS);
                 if (left is ListNode)
-                    return new VariableAssignmentNode(((ListNode)left).Elements, this.Expression());
+                    return WithLoc(new VariableAssignmentNode(((ListNode)left).Elements, this.Expression()), currentToken);
                 else
-                    return new VariableAssignmentNode(left, this.Expression());
+                    return WithLoc(new VariableAssignmentNode(left, this.Expression()), currentToken);
             }
 
             if (currentToken.Type == TokenType.SEMI_COLON)
@@ -598,7 +625,7 @@ namespace HanabiLangLib.Parses
                     types.Add(new ConstValueNode(ScriptValue.Null, token.Pos, token.Line));
                 }
             }
-            return new TypeNode(types);
+            return WithLoc(new TypeNode(types), LastToken);
         }
 
 
@@ -633,6 +660,10 @@ namespace HanabiLangLib.Parses
             if (hasSquareBracket)
             {
                 this.Expect(TokenType.CLOSE_SQURE_BRACKET);
+            }
+            if (variableNames.Count == 0)
+            {
+                throw new ParseException("Expected variable name", this.HasToken ? this.CurrentToken : keywordToken);
             }
 
             // Check if datatype defined
@@ -867,7 +898,7 @@ namespace HanabiLangLib.Parses
                 }
             }
 
-            return new IfNode(condition, thenBody, elseBody);
+            return WithLoc(new IfNode(condition, thenBody, elseBody), keywordToken);
         }
         private void OutTryCatchBody(List<AstNode> body)
         {
@@ -887,7 +918,7 @@ namespace HanabiLangLib.Parses
 
         private AstNode TryCatchStatement()
         {
-            this.Expect(TokenType.KEYWORD);
+            Token tryToken = this.Expect(TokenType.KEYWORD);
             List<AstNode> tryBody = new List<AstNode>();
             List<CatchNode> catchNodes = null;
             List<AstNode> finallyBody = null;
@@ -896,7 +927,7 @@ namespace HanabiLangLib.Parses
 
             while (HasToken && CurrentToken.Raw.Equals("catch"))
             {
-                this.Expect(TokenType.KEYWORD);
+                Token catchToken = this.Expect(TokenType.KEYWORD);
                 if (HasToken && CurrentToken.Type == TokenType.OPEN_ROUND_BRACKET)
                     this.Expect(TokenType.OPEN_ROUND_BRACKET);
 
@@ -942,7 +973,7 @@ namespace HanabiLangLib.Parses
             if (catchNodes != null && catchNodes.Where(node => node.DataType == null).Count() > 1)
                 throw new ParseException("cannot define 2 type not defined catch", this.tokens[this.currentTokenIndex - 1]);
 
-            return new TryCatchNode(tryBody, catchNodes, finallyBody);
+            return WithLoc(new TryCatchNode(tryBody, catchNodes, finallyBody), tryToken);
         }
         private AstNode WhileStatement()
         {
@@ -976,7 +1007,7 @@ namespace HanabiLangLib.Parses
                 this.parseScopes.Pop();
             }
 
-            return new WhileNode(condition, thenStatements);
+            return WithLoc(new WhileNode(condition, thenStatements), keywordToken);
         }
         private AstNode ForStatement()
         {
@@ -1038,13 +1069,14 @@ namespace HanabiLangLib.Parses
                 this.parseScopes.Pop();
             }
 
-            return new ForNode(initializer, iterable, thenStatements);
+            return WithLoc(new ForNode(initializer, iterable, thenStatements), keywordToken);
         }
         private AstNode ReturnStatement()
         {
             Token keywordToken = this.Expect(TokenType.KEYWORD);
 
-            var currentToken = this.CurrentToken;
+            if (!this.HasToken)
+                return WithLoc(new ReturnNode(), keywordToken);
 
             int lastTokenIndex = this.currentTokenIndex;
             AstNode astNode = null;
@@ -1059,7 +1091,7 @@ namespace HanabiLangLib.Parses
             if (astNode == null)
             {
                 this.currentTokenIndex = lastTokenIndex;
-                return new ReturnNode();
+                return WithLoc(new ReturnNode(), keywordToken);
             }
 
             List<AstNode> returnNodes = new List<AstNode>() { astNode };
@@ -1069,9 +1101,9 @@ namespace HanabiLangLib.Parses
                 returnNodes.Add(this.Expression());
             }
             if (returnNodes.Count > 1)
-                return new ReturnNode(new ListNode(returnNodes));
+                return WithLoc(new ReturnNode(WithLoc(new ListNode(returnNodes), keywordToken)), keywordToken);
             else
-                return new ReturnNode(returnNodes[0]);
+                return WithLoc(new ReturnNode(returnNodes[0]), keywordToken);
         }
         private AstNode ThrowStatement()
         {
@@ -1372,89 +1404,290 @@ namespace HanabiLangLib.Parses
                 throw new ParseException("Non-static class fn without this parameter", this.LastToken);
 
             if (isLambdaFn)
-                return new FnDefineExpressionNode(functionName, parameters, returnType, body, isStatic, level);
+                return WithLoc(new FnDefineExpressionNode(functionName, parameters, returnType, body, isStatic, level), LastToken);
             else
-                return new FnDefineStatementNode(functionName, parameters, returnType, body, isStatic, level);
+                return WithLoc(new FnDefineStatementNode(functionName, parameters, returnType, body, isStatic, level), LastToken);
         }
 
-        private AstNode SwitchStatement()
+        private AstNode MatchStatement()
         {
             Token keywordToken = this.Expect(TokenType.KEYWORD);
-
-            var expression = this.Expression();
+            var subject = this.Expression();
             this.parseScopes.Push(ParseScope.Condition);
-            this.Expect(TokenType.OPEN_CURLY_BRACKET);
+            this.Expect(true, TokenType.OPEN_CURLY_BRACKET);
 
-            List<SwitchCaseNode> cases = new List<SwitchCaseNode>();
-            SwitchCaseNode defaultCase = null;
-
-            while (this.HasToken && 
-                this.CurrentToken.Type != TokenType.CLOSE_CURLY_BRACKET)
+            var cases = new List<MatchCaseNode>();
+            while (this.HasToken && this.CurrentToken.Type != TokenType.CLOSE_CURLY_BRACKET)
             {
-                var token = this.tokens[this.currentTokenIndex];
-                bool isDefaultCase = false;
-                List<AstNode> caseExpressions = new List<AstNode>();
+                Token caseToken = this.CurrentToken;
+                if (caseToken.Type != TokenType.KEYWORD || caseToken.Raw != "case")
+                    throw new ParseException($"match only accepts 'case' keyword, found '{caseToken.Raw}'", caseToken);
 
-                // Every cases with same body
-                while (HasToken && CurrentToken.Type == TokenType.KEYWORD)
+                this.Expect(TokenType.KEYWORD);
+                MatchPattern pattern = this.ParseMatchPattern();
+
+                AstNode guard = null;
+                if (this.HasToken && this.CurrentToken.Type == TokenType.KEYWORD && this.CurrentToken.Raw == "if")
                 {
-                    if (token.Raw != "case" && token.Raw != "default")
-                        throw new ParseException($"switch only accept case or default as keyword", token);
-
                     this.Expect(TokenType.KEYWORD);
-
-                    if (token.Raw == "case")
-                    {
-                        AstNode caseExpression = this.Expression();
-                        caseExpressions.Add(caseExpression);
-                    }
-                    else
-                    {
-                        if (defaultCase != null)
-                            throw new ParseException("switch default case cannot define more than 1 time", token);
-                        isDefaultCase = true;
-                    }
+                    guard = this.Expression();
                 }
 
-                var statements = new List<AstNode>();
-                if (!DISABLE_ARROW_SWITCH && HasToken && CurrentToken.Type == TokenType.DOUBLE_ARROW)
+                var body = new List<AstNode>();
+                this.parseScopes.Push(ParseScope.Condition);
+                this.Expect(true, TokenType.OPEN_CURLY_BRACKET);
+                while (this.HasToken && this.CurrentToken.Type != TokenType.CLOSE_CURLY_BRACKET)
                 {
-                    this.parseScopes.Push(ParseScope.Condition);
-                    this.Expect(TokenType.DOUBLE_ARROW);
                     AstNode child = this.ParseChild();
                     if (child != null)
-                        statements.Add(child);
-                    statements.Add(new BreakNode());
-                    this.parseScopes.Pop();
+                        body.Add(child);
                 }
-                else
-                {
-                    this.parseScopes.Push(ParseScope.Condition);
-                    this.Expect(TokenType.OPEN_CURLY_BRACKET);
+                this.Expect(true, TokenType.CLOSE_CURLY_BRACKET);
+                this.parseScopes.Pop();
 
-                    while (HasToken && CurrentToken.Type != TokenType.CLOSE_CURLY_BRACKET)
-                    {
-                        AstNode child = this.ParseChild();
-                        if (child != null)
-                            statements.Add(child);
-                    }
-                    this.Expect(true, TokenType.CLOSE_CURLY_BRACKET);
-                    this.parseScopes.Pop();
-                }
-
-
-                var switchCase = new SwitchCaseNode(caseExpressions, statements);
-                if (isDefaultCase)
-                    defaultCase = switchCase;
-                else
-                    cases.Add(switchCase);
+                cases.Add(WithLoc(new MatchCaseNode(pattern, guard, body), caseToken));
             }
 
             this.Expect(true, TokenType.CLOSE_CURLY_BRACKET);
             this.parseScopes.Pop();
 
-            return new SwitchNode(expression, cases, defaultCase);
+            return WithLoc(new MatchNode(subject, cases), keywordToken);
+        }
 
+        private MatchPattern ParseMatchPattern()
+        {
+            MatchPattern pattern = ParseMatchOrPattern();
+            while (this.HasToken && this.CurrentToken.Type == TokenType.KEYWORD && this.CurrentToken.Raw == "as")
+            {
+                this.Expect(TokenType.KEYWORD);
+                Token nameToken = this.Expect(TokenType.IDENTIFIER);
+                if (nameToken.Raw == "_")
+                    throw new ParseException("Cannot use '_' as target of 'as' pattern", nameToken);
+                pattern = WithLoc(new AsPattern(pattern, nameToken.Raw), nameToken);
+            }
+            return pattern;
+        }
+
+        private MatchPattern ParseMatchOrPattern()
+        {
+            MatchPattern first = ParseMatchAtomPattern();
+            if (this.HasToken && this.CurrentToken.Type == TokenType.OPERATOR && this.CurrentToken.Raw == "|")
+            {
+                var patterns = new List<MatchPattern> { first };
+                while (this.HasToken && this.CurrentToken.Type == TokenType.OPERATOR && this.CurrentToken.Raw == "|")
+                {
+                    this.Expect(TokenType.OPERATOR);
+                    patterns.Add(ParseMatchAtomPattern());
+                }
+                return WithLoc(new OrPattern(patterns), first);
+            }
+            return first;
+        }
+
+        private AstNode ParseMatchLiteralKey()
+        {
+            if (!this.HasToken)
+                throw new ParseFormatNotCompleteException("Expected key in mapping pattern", LastToken);
+
+            Token tok = this.CurrentToken;
+            if (tok.Type == TokenType.OPERATOR && (tok.Raw == "-" || tok.Raw == "+"))
+            {
+                this.Expect(TokenType.OPERATOR);
+                var num = this.Factor(true, true);
+                return WithLoc(new UnaryNode(num, tok.Raw), tok);
+            }
+            if (tok.Type == TokenType.INT || tok.Type == TokenType.FLOAT || tok.Type == TokenType.STRING ||
+                tok.Type == TokenType.TRUE || tok.Type == TokenType.FALSE || tok.Type == TokenType.NULL)
+            {
+                return this.Factor(true, true);
+            }
+            if (tok.Type == TokenType.IDENTIFIER)
+            {
+                if (this.currentTokenIndex + 1 < this.tokens.Count &&
+                    this.tokens[this.currentTokenIndex + 1].Type == TokenType.COLON)
+                {
+                    Token keyTok = this.Expect(TokenType.IDENTIFIER);
+                    return new ConstValueNode(new ScriptValue(keyTok.Raw), keyTok.Pos, keyTok.Line);
+                }
+                AstNode expr = this.Identifier(true);
+                while (this.HasToken && this.CurrentToken.Type == TokenType.DOT)
+                {
+                    Token dot = this.Expect(TokenType.DOT);
+                    expr = WithLoc(new ExpressionNode(expr, this.Identifier(true), "."), dot);
+                }
+                return expr;
+            }
+            throw new ParseException($"Unexpected token '{tok.Raw}' in mapping pattern key", tok);
+        }
+
+        private MatchPattern ParseMatchAtomPattern()
+        {
+            if (!this.HasToken)
+                throw new ParseFormatNotCompleteException("Expected pattern in match case", LastToken);
+
+            Token tok = this.CurrentToken;
+            switch (tok.Type)
+            {
+                case TokenType.INT:
+                case TokenType.FLOAT:
+                case TokenType.STRING:
+                case TokenType.TRUE:
+                case TokenType.FALSE:
+                case TokenType.NULL:
+                    return WithLoc(new LiteralPattern(this.Factor(true, true)), tok);
+
+                case TokenType.OPERATOR:
+                    if (tok.Raw == "-" || tok.Raw == "+")
+                    {
+                        this.Expect(TokenType.OPERATOR);
+                        var numNode = this.Factor(true, true);
+                        return WithLoc(new LiteralPattern(WithLoc(new UnaryNode(numNode, tok.Raw), tok)), tok);
+                    }
+                    throw new ParseException($"Unexpected operator '{tok.Raw}' in pattern", tok);
+
+                case TokenType.OPEN_ROUND_BRACKET:
+                    {
+                        this.Expect(TokenType.OPEN_ROUND_BRACKET);
+                        MatchPattern inner = this.ParseMatchPattern();
+                        this.Expect(true, TokenType.CLOSE_ROUND_BRACKET);
+                        return inner;
+                    }
+
+                case TokenType.OPEN_SQURE_BRACKET:
+                    {
+                        this.Expect(TokenType.OPEN_SQURE_BRACKET);
+                        var elements = new List<MatchPattern>();
+                        int starIndex = -1;
+                        string starName = null;
+
+                        while (this.HasToken && this.CurrentToken.Type != TokenType.CLOSE_SQURE_BRACKET)
+                        {
+                            if (this.CurrentToken.Type == TokenType.OPERATOR && this.CurrentToken.Raw == "*")
+                            {
+                                if (starIndex != -1)
+                                    throw new ParseException("Multiple starred expressions in sequence pattern", this.CurrentToken);
+                                this.Expect(TokenType.OPERATOR);
+                                Token starTok = this.Expect(TokenType.IDENTIFIER);
+                                starIndex = elements.Count;
+                                starName = starTok.Raw;
+                                elements.Add(null);
+                            }
+                            else
+                            {
+                                elements.Add(this.ParseMatchPattern());
+                            }
+
+                            if (this.HasToken && this.CurrentToken.Type == TokenType.CLOSE_SQURE_BRACKET)
+                                break;
+                            else if (this.HasToken && this.CurrentToken.Type == TokenType.COMMA)
+                                this.Expect(TokenType.COMMA);
+                            else
+                                throw new ParseFormatNotCompleteException("Sequence pattern expected ',' or ']'", LastToken);
+                        }
+
+                        this.Expect(true, TokenType.CLOSE_SQURE_BRACKET);
+                        return WithLoc(new SequencePattern(elements, starIndex, starName), tok);
+                    }
+
+                case TokenType.OPEN_CURLY_BRACKET:
+                    {
+                        this.Expect(TokenType.OPEN_CURLY_BRACKET);
+                        var entries = new List<Tuple<AstNode, MatchPattern>>();
+                        string restName = null;
+
+                        while (this.HasToken && this.CurrentToken.Type != TokenType.CLOSE_CURLY_BRACKET)
+                        {
+                            if (this.CurrentToken.Type == TokenType.OPERATOR && this.CurrentToken.Raw == "**")
+                            {
+                                if (restName != null)
+                                    throw new ParseException("Multiple double-starred expressions in mapping pattern", this.CurrentToken);
+                                this.Expect(TokenType.OPERATOR);
+                                Token restTok = this.Expect(TokenType.IDENTIFIER);
+                                if (restTok.Raw == "_")
+                                    throw new ParseException("Cannot use '**_' in mapping pattern", restTok);
+                                restName = restTok.Raw;
+                            }
+                            else
+                            {
+                                if (restName != null)
+                                    throw new ParseException("Mapping pattern entries cannot follow '**rest'", this.CurrentToken);
+                                AstNode keyExpr = this.ParseMatchLiteralKey();
+                                this.Expect(TokenType.COLON);
+                                MatchPattern valPat = this.ParseMatchPattern();
+                                entries.Add(Tuple.Create(keyExpr, valPat));
+                            }
+
+                            if (this.HasToken && this.CurrentToken.Type == TokenType.CLOSE_CURLY_BRACKET)
+                                break;
+                            else if (this.HasToken && this.CurrentToken.Type == TokenType.COMMA)
+                                this.Expect(TokenType.COMMA);
+                            else
+                                throw new ParseFormatNotCompleteException("Mapping pattern expected ',' or '}'", LastToken);
+                        }
+
+                        this.Expect(true, TokenType.CLOSE_CURLY_BRACKET);
+                        return WithLoc(new MappingPattern(entries, restName), tok);
+                    }
+
+                case TokenType.IDENTIFIER:
+                    {
+                        AstNode expr = this.Identifier(true);
+                        while (this.HasToken && this.CurrentToken.Type == TokenType.DOT)
+                        {
+                            Token dot = this.Expect(TokenType.DOT);
+                            expr = WithLoc(new ExpressionNode(expr, this.Identifier(true), "."), dot);
+                        }
+
+                        if (this.HasToken && this.CurrentToken.Type == TokenType.OPEN_ROUND_BRACKET)
+                        {
+                            this.Expect(TokenType.OPEN_ROUND_BRACKET);
+                            var positional = new List<MatchPattern>();
+                            var keyword = new List<Tuple<string, MatchPattern>>();
+                            bool hasKeyword = false;
+
+                            while (this.HasToken && this.CurrentToken.Type != TokenType.CLOSE_ROUND_BRACKET)
+                            {
+                                if (this.currentTokenIndex + 1 < this.tokens.Count &&
+                                    this.CurrentToken.Type == TokenType.IDENTIFIER &&
+                                    this.tokens[this.currentTokenIndex + 1].Type == TokenType.COLON)
+                                {
+                                    string attrName = this.CurrentToken.Raw;
+                                    this.Expect(TokenType.IDENTIFIER);
+                                    this.Expect(TokenType.COLON);
+                                    keyword.Add(Tuple.Create(attrName, this.ParseMatchPattern()));
+                                    hasKeyword = true;
+                                }
+                                else
+                                {
+                                    if (hasKeyword)
+                                        throw new ParseException("Positional pattern cannot follow keyword pattern", this.CurrentToken);
+                                    positional.Add(this.ParseMatchPattern());
+                                }
+
+                                if (this.HasToken && this.CurrentToken.Type == TokenType.CLOSE_ROUND_BRACKET)
+                                    break;
+                                else if (this.HasToken && this.CurrentToken.Type == TokenType.COMMA)
+                                    this.Expect(TokenType.COMMA);
+                                else
+                                    throw new ParseFormatNotCompleteException("Class pattern expected ',' or ')'", LastToken);
+                            }
+
+                            this.Expect(true, TokenType.CLOSE_ROUND_BRACKET);
+                            return WithLoc(new ClassPattern(expr, positional, keyword), tok);
+                        }
+
+                        if (expr is ExpressionNode)
+                            return WithLoc(new LiteralPattern(expr), tok);
+
+                        if (tok.Raw == "_")
+                            return WithLoc(new WildcardPattern(), tok);
+
+                        return WithLoc(new CapturePattern(tok.Raw), tok);
+                    }
+
+                default:
+                    throw new ParseException($"Unexpected token '{tok.Raw}' in pattern", tok);
+            }
         }
         private AstNode ClassDefinition(bool isStatic, AccessibilityLevel level)
         {
@@ -1514,25 +1747,24 @@ namespace HanabiLangLib.Parses
                 fn.ChangeToConstructorName(name);
             }
 
-            return new ClassDefineNode(name, members, superClasses, isStatic, level);
+            return WithLoc(new ClassDefineNode(name, members, superClasses, isStatic, level), keywordToken);
         }
 
         private AstNode EnumDefinition(AccessibilityLevel level)
         {
             Token keywordToken = this.Expect(TokenType.KEYWORD);
 
-            var name = this.CurrentToken.Raw;
-
-            this.Expect(TokenType.IDENTIFIER);
+            Token nameToken = this.Expect(true, TokenType.IDENTIFIER);
+            string name = nameToken.Raw;
             this.parseScopes.Push(ParseScope.Enum);
-            this.Expect(TokenType.OPEN_CURLY_BRACKET);
+            this.Expect(true, TokenType.OPEN_CURLY_BRACKET);
 
             var members = new Dictionary<string, AstNode>();
             int count = 0;
             while (HasToken && CurrentToken.Type != TokenType.CLOSE_CURLY_BRACKET)
             {
-                var key = this.CurrentToken.Raw;
-                this.Expect(TokenType.IDENTIFIER);
+                Token keyToken = this.Expect(true, TokenType.IDENTIFIER);
+                string key = keyToken.Raw;
                 if (HasToken && CurrentToken.Type == TokenType.EQUALS)
                 {
                     this.Expect(TokenType.EQUALS);
@@ -1541,7 +1773,7 @@ namespace HanabiLangLib.Parses
                 }
                 else
                 {
-                    members[key] = new InterpretedIntNode(new ScriptValue(count), this.CurrentToken.Pos, this.CurrentToken.Line);
+                    members[key] = new InterpretedIntNode(new ScriptValue(count), keyToken.Pos, keyToken.Line);
                     count++;
                 }
 
@@ -1550,12 +1782,12 @@ namespace HanabiLangLib.Parses
                 else if (HasToken && CurrentToken.Type == TokenType.COMMA)
                     Expect(TokenType.COMMA);
                 else
-                    throw new ParseFormatNotCompleteException("enum expected ',' or '}'", this.tokens[this.currentTokenIndex - 1]);
+                    throw new ParseFormatNotCompleteException("enum expected ',' or '}'", LastToken);
             }
 
             this.Expect(true, TokenType.CLOSE_CURLY_BRACKET);
             this.parseScopes.Pop();
-            return new EnumDefineNode(name, members, level);
+            return WithLoc(new EnumDefineNode(name, members, level), keywordToken);
         }
         
         private AstNode FunctionCall(AstNode node)
@@ -1603,7 +1835,7 @@ namespace HanabiLangLib.Parses
 
             Expect(true, TokenType.CLOSE_ROUND_BRACKET);
 
-            AstNode result = new FnReferenceCallNode(node, arguments, keyArguments, bracketToken.Type == TokenType.QUESTION_OPEN_ROUND_BRACKET);
+            AstNode result = WithLoc(new FnReferenceCallNode(node, arguments, keyArguments, bracketToken.Type == TokenType.QUESTION_OPEN_ROUND_BRACKET), bracketToken);
             while (HasToken && 
                 (CurrentToken.Type == TokenType.OPEN_SQURE_BRACKET || 
                 CurrentToken.Type == TokenType.QUESTION_OPEN_SQURE_BRACKET || 
@@ -1703,14 +1935,14 @@ namespace HanabiLangLib.Parses
                             stepNode = this.Expression();
                         }
                     }
-                    elements.Add(new FnReferenceCallNode(new VariableReferenceNode("slice", startToken.Pos, startToken.Line), new List<AstNode>() { startNode, endNode, stepNode }, new Dictionary<string, AstNode>(), false));
+                    elements.Add(WithLoc(new FnReferenceCallNode(new VariableReferenceNode("slice", startToken.Pos, startToken.Line), new List<AstNode>() { startNode, endNode, stepNode }, new Dictionary<string, AstNode>(), false), startToken));
                 }
                 Token lastToken = this.Expect(TokenType.COMMA, TokenType.CLOSE_SQURE_BRACKET);
                 if (lastToken.Type == TokenType.CLOSE_SQURE_BRACKET)
                     break;
             }
 
-            AstNode result = new IndexerNode(child, elements, startToken.Type == TokenType.QUESTION_OPEN_SQURE_BRACKET);
+            AstNode result = WithLoc(new IndexerNode(child, elements, startToken.Type == TokenType.QUESTION_OPEN_SQURE_BRACKET), startToken);
 
             while (HasToken &&
                 (CurrentToken.Type == TokenType.OPEN_SQURE_BRACKET ||
@@ -1736,9 +1968,9 @@ namespace HanabiLangLib.Parses
             if (!HasToken)
             {
                 if (isFormatNotComplete)
-                    throw new ParseFormatNotCompleteException("Format is not complete", this.tokens[this.currentTokenIndex - 1]);
+                    throw new ParseFormatNotCompleteException("Format is not complete", LastToken);
                 else
-                    throw new ParseException("Format is not complete", this.tokens[this.currentTokenIndex - 1]);
+                    throw new ParseException("Format is not complete", LastToken);
             }
 
             Token currentToken = this.tokens[this.currentTokenIndex];
@@ -1825,7 +2057,7 @@ namespace HanabiLangLib.Parses
                 }
             }
             throw new ParseException($"Unexpected {level} defined",
-                this.tokens[this.currentTokenIndex]);
+                HasToken ? this.CurrentToken : LastToken);
         }
 
         private AstNode ParseChild()
@@ -1864,10 +2096,10 @@ namespace HanabiLangLib.Parses
                                 toAssigned.Add(this.Expression());
                             }
                             if (toAssigned.Count == 1)
-                                return new VariableAssignmentNode(references, toAssigned[0]);
+                                return WithLoc(new VariableAssignmentNode(references, toAssigned[0]), token);
                             if (references.Count != toAssigned.Count)
                                 throw new ParseException($"Cannot assign {toAssigned.Count} values to {references.Count} variable{(references.Count > 1 ? "s" : "")}", LastToken);
-                            return new VariableAssignmentNode(references, new ListNode(toAssigned));
+                            return WithLoc(new VariableAssignmentNode(references, WithLoc(new ListNode(toAssigned), token)), token);
                         }
                         else
                         {
@@ -1901,7 +2133,7 @@ namespace HanabiLangLib.Parses
                             result = CheckAccessibilityLevel(token.Raw);
                         else if (token.Raw.Equals("if")) result = this.IfStatement();
                         else if (token.Raw.Equals("try")) result = this.TryCatchStatement();
-                        else if (token.Raw.Equals("switch")) result = this.SwitchStatement();
+                        else if (token.Raw.Equals("match")) result = this.MatchStatement();
                         else if (token.Raw.Equals("fn")) result = this.FnDefinition(false, AccessibilityLevel.Public, false, false);
                         else if (token.Raw.Equals("class")) result = this.ClassDefinition(false, AccessibilityLevel.Public);
                         else if (token.Raw.Equals("enum")) result = this.EnumDefinition(AccessibilityLevel.Public);
@@ -1913,12 +2145,12 @@ namespace HanabiLangLib.Parses
                         else if (token.Raw.Equals("break"))
                         {
                             this.currentTokenIndex++;
-                            result = new BreakNode();
+                            result = WithLoc(new BreakNode(), token);
                         }
                         else if (token.Raw.Equals("continue"))
                         {
                             this.currentTokenIndex++;
-                            result = new ContinueNode();
+                            result = WithLoc(new ContinueNode(), token);
                         }
                         else if (token.Raw.Equals("this") || token.Raw.Equals("super") || token.Raw.Equals("catch"))
                         {

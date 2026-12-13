@@ -21,7 +21,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
-                if (_other.IsTypeOrSubOf(BasicTypes.Null))
+                if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Null))
                     return new ScriptValue(true);
                 return new ScriptValue(false);
             });
@@ -33,7 +33,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
-                if (_other.IsTypeOrSubOf(BasicTypes.Null))
+                if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Null))
                     return new ScriptValue(false);
                 return new ScriptValue(true);
             });

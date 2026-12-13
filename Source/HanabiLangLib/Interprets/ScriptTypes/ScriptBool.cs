@@ -1,4 +1,4 @@
-﻿using HanabiLangLib.Parses;
+using HanabiLangLib.Parses;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -10,9 +10,14 @@ namespace HanabiLangLib.Interprets.ScriptTypes
 {
     public class ScriptBool : ScriptClass
     {
+        private readonly ScriptObject trueObj;
+        private readonly ScriptObject falseObj;
+
         public ScriptBool() : 
             base("bool", isStatic: false)
         {
+            this.trueObj = new ScriptObject(this, true);
+            this.falseObj = new ScriptObject(this, false);
             this.InitializeOperators();
 
             this.AddFunction(OBJECT_INITIALZATION, new List<FnParameter>()
@@ -83,7 +88,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} & {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} & {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_BIT_OR, new List<FnParameter>()
@@ -99,13 +104,13 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 {
 
                 }
-                else if (_other.IsTypeOrSubOf(BasicTypes.Int))
+                else if (_other.IsTypeOrSubOf(BasicTypes.Bool))
                 {
                     resultObject = BasicTypes.Bool.Create(AsCSharp(_this) | AsCSharp(_other));
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} | {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} | {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_BIT_XOR, new List<FnParameter>()
@@ -121,13 +126,13 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 {
 
                 }
-                else if (_other.IsTypeOrSubOf(BasicTypes.Int))
+                else if (_other.IsTypeOrSubOf(BasicTypes.Bool))
                 {
                     resultObject = BasicTypes.Bool.Create(AsCSharp(_this) ^ AsCSharp(_other));
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} ^ {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} ^ {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_NOT, new List<FnParameter>()
@@ -157,7 +162,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} && {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} && {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_OR, new List<FnParameter>()
@@ -179,7 +184,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exception($"{_this} || {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} || {_other} is not defined");
                 return new ScriptValue(resultObject);
             });
             this.AddFunction(OPEARTOR_EQUALS, new List<FnParameter>()
@@ -190,7 +195,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
-                if (_other.IsTypeOrSubOf(BasicTypes.Bool))
+                if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Bool))
                     return new ScriptValue(AsCSharp(_this) == AsCSharp(_other));
                 return new ScriptValue(false);
             });
@@ -202,13 +207,13 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
-                if (_other.IsTypeOrSubOf(BasicTypes.Bool))
+                if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Bool))
                     return new ScriptValue(AsCSharp(_this) != AsCSharp(_other));
                 return new ScriptValue(true);
             });
         }
         public override ScriptObject Create() => new ScriptObject(this, false);
-        public ScriptObject Create(bool value) => new ScriptObject(this, value);
+        public ScriptObject Create(bool value) => value ? trueObj : falseObj;
 
         public static ScriptObject True => BasicTypes.Bool.Create(true);
         public static ScriptObject False => BasicTypes.Bool.Create(false);

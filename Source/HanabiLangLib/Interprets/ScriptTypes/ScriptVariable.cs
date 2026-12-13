@@ -63,6 +63,22 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             this.Level = level;
         }
 
+        internal void SetDirectValue(ScriptValue x)
+        {
+            if (this.IsConstant)
+                throw new SystemException($"const {this.Name} cannot be written");
+
+            if (this.DataTypes != null)
+            {
+                if (!x.IsObject)
+                    throw new SystemException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
+                if (!this.DataTypes.Contains(x.TryObject?.ClassType))
+                    throw new SystemException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
+            }
+
+            this.Value = x;
+        }
+
         public ValueReference GetValueReference(ScriptObject _this, AccessibilityLevel accessLevel)
         {
             if (this.IsStatic)
@@ -99,21 +115,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                     }
                 );
             }
-            return new ValueReference(() => this.Value, x =>
-            {
-                if (this.IsConstant)
-                    throw new SystemException($"const {this.Name} cannot be written");
-
-                if (this.DataTypes != null)
-                {
-                    if (!x.IsObject)
-                        throw new SystemException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
-                    if (!this.DataTypes.Contains(x.TryObject?.ClassType))
-                        throw new SystemException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
-                }
-
-                this.Value = x;
-            });
+            return new ValueReference(this);
         } 
 
         public override string ToString()

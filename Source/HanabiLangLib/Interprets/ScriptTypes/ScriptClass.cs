@@ -1,4 +1,4 @@
-﻿using HanabiLangLib.Parses;
+using HanabiLangLib.Parses;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -341,6 +341,189 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 else
                     this.Body.Add(variable); 
             }
+        }
+
+        public static ScriptClass CreateClass(string name, bool isStatic = false) => new ScriptClass(name, isStatic);
+        public static ScriptClass CreateClass<T>(string name = null) => BuildInClasses.CSharpClassToScriptClass(typeof(T), name ?? typeof(T).Name);
+
+        public ScriptClass AddConstructor(BasicFns.ScriptFnType fn, params string[] paramNames)
+        {
+            var parameters = new List<FnParameter>(paramNames.Length + 1) { new FnParameter("this") };
+            for (int i = 0; i < paramNames.Length; i++)
+                parameters.Add(new FnParameter(paramNames[i]));
+            this.AddFunction(OBJECT_INITIALZATION, parameters, fn, isStatic: false);
+            return this;
+        }
+
+        public ScriptClass AddConstructor(List<FnParameter> parameters, BasicFns.ScriptFnType fn)
+        {
+            if (parameters == null)
+                parameters = new List<FnParameter> { new FnParameter("this") };
+            else if (parameters.Count == 0 || parameters[0].Name != "this")
+                parameters.Insert(0, new FnParameter("this"));
+            this.AddFunction(OBJECT_INITIALZATION, parameters, fn, isStatic: false);
+            return this;
+        }
+
+        public ScriptClass AddMethod(string name, BasicFns.ScriptFnType fn, params string[] paramNames)
+        {
+            var parameters = new List<FnParameter>(paramNames.Length + 1) { new FnParameter("this") };
+            for (int i = 0; i < paramNames.Length; i++)
+                parameters.Add(new FnParameter(paramNames[i]));
+            this.AddFunction(name, parameters, fn, isStatic: false);
+            return this;
+        }
+
+        public ScriptClass AddMethod(string name, List<FnParameter> parameters, BasicFns.ScriptFnType fn)
+        {
+            if (parameters == null)
+                parameters = new List<FnParameter> { new FnParameter("this") };
+            else if (parameters.Count == 0 || parameters[0].Name != "this")
+                parameters.Insert(0, new FnParameter("this"));
+            this.AddFunction(name, parameters, fn, isStatic: false);
+            return this;
+        }
+
+        public ScriptClass AddMethod(string name, Delegate fn)
+        {
+            var wrapped = WrapDelegate(fn, isInstance: true);
+            this.AddFunction(name, wrapped.Item1, wrapped.Item2, isStatic: false);
+            return this;
+        }
+
+        public ScriptClass AddStaticMethod(string name, BasicFns.ScriptFnType fn, params string[] paramNames)
+        {
+            var parameters = new List<FnParameter>(paramNames.Length);
+            for (int i = 0; i < paramNames.Length; i++)
+                parameters.Add(new FnParameter(paramNames[i]));
+            this.AddFunction(name, parameters, fn, isStatic: true);
+            return this;
+        }
+
+        public ScriptClass AddStaticMethod(string name, List<FnParameter> parameters, BasicFns.ScriptFnType fn)
+        {
+            this.AddFunction(name, parameters ?? new List<FnParameter>(), fn, isStatic: true);
+            return this;
+        }
+
+        public ScriptClass AddStaticMethod(string name, Delegate fn)
+        {
+            var wrapped = WrapDelegate(fn, isInstance: false);
+            this.AddFunction(name, wrapped.Item1, wrapped.Item2, isStatic: true);
+            return this;
+        }
+
+        public ScriptClass AddProperty(string name, Func<ScriptObject, ScriptValue> getter, Action<ScriptObject, ScriptValue> setter = null)
+        {
+            BasicFns.ScriptFnType getFn = getter == null ? (BasicFns.ScriptFnType)null : args => getter(args[0].TryObject);
+            BasicFns.ScriptFnType setFn = setter == null ? (BasicFns.ScriptFnType)null : args => { setter(args[0].TryObject, args[1]); return ScriptValue.Null; };
+            this.AddVariable(name, getFn, setFn, false, null);
+            return this;
+        }
+
+        public ScriptClass AddStaticProperty(string name, Func<ScriptValue> getter, Action<ScriptValue> setter = null)
+        {
+            BasicFns.ScriptFnType getFn = getter == null ? (BasicFns.ScriptFnType)null : _ => getter();
+            BasicFns.ScriptFnType setFn = setter == null ? (BasicFns.ScriptFnType)null : args => { setter(args[0]); return ScriptValue.Null; };
+            this.AddVariable(name, getFn, setFn, true, null);
+            return this;
+        }
+
+        public ScriptClass AddStaticField(string name, ScriptValue value, bool isConstant = true)
+        {
+            this.Scope.Variables[name] = new ScriptVariable(name, null, value ?? ScriptValue.Null, isConstant, true, AccessibilityLevel.Public);
+            return this;
+        }
+
+        public ScriptClass AddOperator(string operatorSymbolOrName, BasicFns.ScriptFnType fn, params string[] paramNames)
+        {
+            string opName = ResolveOperatorName(operatorSymbolOrName);
+            return AddMethod(opName, fn, paramNames);
+        }
+
+        public ScriptClass AddOperator(string operatorSymbolOrName, List<FnParameter> parameters, BasicFns.ScriptFnType fn)
+        {
+            string opName = ResolveOperatorName(operatorSymbolOrName);
+            return AddMethod(opName, parameters, fn);
+        }
+
+        private static string ResolveOperatorName(string op)
+        {
+            switch (op)
+            {
+                case "+": return OPEARTOR_ADD;
+                case "-": return OPEARTOR_MINUS;
+                case "*": return OPEARTOR_MULTIPLY;
+                case "/": return OPEARTOR_DIVIDE;
+                case "%": return OPEARTOR_MODULO;
+                case "**": return OPEARTOR_POWER;
+                case "==": return OPEARTOR_EQUALS;
+                case "!=": return OPEARTOR_NOT_EQUALS;
+                case "<": return OPEARTOR_LESS;
+                case "<=": return OPEARTOR_LESS_EQUALS;
+                case ">": return OPEARTOR_LARGER;
+                case ">=": return OPEARTOR_LARGER_EQUALS;
+                case "&": return OPEARTOR_BIT_AND;
+                case "|": return OPEARTOR_BIT_OR;
+                case "^": return OPEARTOR_BIT_XOR;
+                case "~": return OPEARTOR_BIT_NOT;
+                case "<<": return OPEARTOR_BIT_LEFT_SHIFT;
+                case ">>": return OPEARTOR_BIT_RIGHT_SHIFT;
+                case "!": return OPEARTOR_NOT;
+                case "&&": return OPEARTOR_AND;
+                case "||": return OPEARTOR_OR;
+                default: return op;
+            }
+        }
+
+        private static Tuple<List<FnParameter>, BasicFns.ScriptFnType> WrapDelegate(Delegate fn, bool isInstance)
+        {
+            var method = fn.Method;
+            var methodParams = method.GetParameters();
+            var scriptParams = new List<FnParameter>(methodParams.Length + (isInstance ? 1 : 0));
+            if (isInstance)
+            {
+                if (methodParams.Length == 0 || (methodParams[0].ParameterType != typeof(ScriptObject) && methodParams[0].ParameterType != typeof(ScriptValue)))
+                    throw new ArgumentException("Instance method delegate must take ScriptObject or ScriptValue as its first parameter.");
+                scriptParams.Add(new FnParameter("this"));
+            }
+
+            int startIdx = isInstance ? 1 : 0;
+            for (int i = startIdx; i < methodParams.Length; i++)
+            {
+                var p = methodParams[i];
+                string pName = string.IsNullOrEmpty(p.Name) ? $"arg{i}" : p.Name;
+                ScriptValue defVal = p.HasDefaultValue ? BuildInClasses.FromCsObject(p.DefaultValue, p.ParameterType) : null;
+                scriptParams.Add(new FnParameter(pName, (HashSet<ScriptClass>)null, defVal, p.IsDefined(typeof(ParamArrayAttribute), false)));
+            }
+
+            BasicFns.ScriptFnType scriptFn = args =>
+            {
+                object[] invokeArgs = new object[methodParams.Length];
+                if (isInstance)
+                {
+                    invokeArgs[0] = methodParams[0].ParameterType == typeof(ScriptObject) ? (object)args[0].TryObject : args[0];
+                }
+                for (int i = startIdx; i < methodParams.Length; i++)
+                {
+                    Type pType = methodParams[i].ParameterType;
+                    if (pType == typeof(ScriptValue))
+                        invokeArgs[i] = args[i];
+                    else if (pType == typeof(ScriptObject))
+                        invokeArgs[i] = args[i].TryObject;
+                    else
+                        invokeArgs[i] = BuildInClasses.ToCsObject(args[i], pType);
+                }
+                object res = method.Invoke(fn.Target, invokeArgs);
+                if (method.ReturnType == typeof(void))
+                    return ScriptValue.Null;
+                if (res is ScriptValue sv)
+                    return sv;
+                if (res is ScriptObject so)
+                    return new ScriptValue(so);
+                return BuildInClasses.FromCsObject(res, method.ReturnType);
+            };
+            return Tuple.Create(scriptParams, scriptFn);
         }
 
         public override string ToString()

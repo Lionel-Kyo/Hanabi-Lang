@@ -93,7 +93,7 @@ namespace HanabiLangLib.Interprets
             return new ScriptValue(scriptDict);
         }
 
-        private static dynamic ToCsObject(ScriptValue value, Type csType)
+        internal static dynamic ToCsObject(ScriptValue value, Type csType)
         {
             /*if (value.IsClass || value.IsFunction)
                 throw new SystemException("Class and function is not supported");*/
@@ -356,7 +356,7 @@ namespace HanabiLangLib.Interprets
             throw new SystemException($"Expected type: {csType.Name}");
         }
 
-        private static ScriptValue FromCsObject(object csObj, Type forcedCsType=null)
+        internal static ScriptValue FromCsObject(object csObj, Type forcedCsType=null)
         {
             if (csObj == null)
                 return ScriptValue.Null;

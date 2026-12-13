@@ -780,6 +780,606 @@ const result14 = ""Hello, World""[2:2]
             CheckEquals(values["result13"], new ScriptValue("H"));
             CheckEquals(values["result14"], new ScriptValue(""));
         }
+
+        public static void BoolBitwiseTest()
+        {
+            string sourceCode = @"
+const r1 = true | false;
+const r2 = false | false;
+const r3 = true ^ true;
+const r4 = true ^ false;
+const r5 = true & false;
+const r6 = true & true;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6");
+            CheckEquals(values["r1"], new ScriptValue(true));
+            CheckEquals(values["r2"], new ScriptValue(false));
+            CheckEquals(values["r3"], new ScriptValue(false));
+            CheckEquals(values["r4"], new ScriptValue(true));
+            CheckEquals(values["r5"], new ScriptValue(false));
+            CheckEquals(values["r6"], new ScriptValue(true));
+        }
+
+        public static void IncrementDecrementAliasingTest()
+        {
+            string sourceCode = @"
+let a = 1;
+let b = a;
+const c = a++;
+const d = ++b;
+const e = a--;
+const f = --b;
+
+const x = 10;
+const constErr = catch(x++);
+";
+            var values = Interpret(sourceCode, out _, "a", "b", "c", "d", "e", "f", "constErr");
+            CheckEquals(values["a"], new ScriptValue(1));
+            CheckEquals(values["b"], new ScriptValue(1));
+            CheckEquals(values["c"], new ScriptValue(1));
+            CheckEquals(values["d"], new ScriptValue(2));
+            CheckEquals(values["e"], new ScriptValue(2));
+            CheckEquals(values["f"], new ScriptValue(1));
+            CheckNotEquals(values["constErr"], new ScriptValue());
+        }
+
+        public static void ObjectReferenceEqualityTest()
+        {
+            string sourceCode = @"
+class Box {
+    fn __INIT__(this) { }
+    fn IsSame(this, other) => this == other;
+}
+const b1 = Box();
+const b2 = b1;
+const b3 = Box();
+const r1 = b1 == b2;
+const r2 = b1 == b3;
+const r3 = b1.IsSame(b2);
+const r4 = b1.IsSame(b3);
+const r5 = b1 is b2;
+const r6 = b1 is not b3;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6");
+            CheckEquals(values["r1"], new ScriptValue(true));
+            CheckEquals(values["r2"], new ScriptValue(false));
+            CheckEquals(values["r3"], new ScriptValue(true));
+            CheckEquals(values["r4"], new ScriptValue(false));
+            CheckEquals(values["r5"], new ScriptValue(true));
+            CheckEquals(values["r6"], new ScriptValue(true));
+        }
+
+        public static void MatchTest()
+        {
+            string sourceCode = @"
+class Point {
+    public let X = null;
+    public let Y = null;
+    fn __INIT__(this, x, y) {
+        this.X = x;
+        this.Y = y;
+    }
+}
+
+enum Color {
+    Red,
+    Green
+}
+
+fn describe(val) {
+    match val {
+        case 0 {
+            return ""zero"";
+        }
+        case 1 | 2 {
+            return ""one or two"";
+        }
+        case Color.Red {
+            return ""red"";
+        }
+        case [a, *rest] if a > 10 {
+            return $""big:{a}:{rest.Length}"";
+        }
+        case [x, y] as pair {
+            return $""pair:{pair[0]},{y}"";
+        }
+        case { ""kind"": ""user"", name: n, **extra } {
+            return $""user:{n}:{extra.Length}"";
+        }
+        case Point(0, 0) {
+            return ""origin"";
+        }
+        case Point(X: x, Y: 0) {
+            return $""x-axis:{x}"";
+        }
+        case Point(x, y) {
+            return $""point:{x},{y}"";
+        }
+        case int(n) if n < 0 {
+            return $""neg:{n}"";
+        }
+        case _ {
+            return ""other"";
+        }
+    }
+}
+
+const r1 = describe(0);
+const r2 = describe(2);
+const r3 = describe(Color.Red);
+const r4 = describe([20, 1, 2, 3]);
+const r5 = describe([4, 5]);
+const r6 = describe({ kind: ""user"", name: ""Alice"", role: ""admin"" });
+const r7 = describe(Point(0, 0));
+const r8 = describe(Point(7, 0));
+const r9 = describe(Point(3, 4));
+const r10 = describe(-9);
+const r11 = describe(""anything"");
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11");
+            CheckEquals(values["r1"], new ScriptValue("zero"));
+            CheckEquals(values["r2"], new ScriptValue("one or two"));
+            CheckEquals(values["r3"], new ScriptValue("red"));
+            CheckEquals(values["r4"], new ScriptValue("big:20:3"));
+            CheckEquals(values["r5"], new ScriptValue("pair:4,5"));
+            CheckEquals(values["r6"], new ScriptValue("user:Alice:1"));
+            CheckEquals(values["r7"], new ScriptValue("origin"));
+            CheckEquals(values["r8"], new ScriptValue("x-axis:7"));
+            CheckEquals(values["r9"], new ScriptValue("point:3,4"));
+            CheckEquals(values["r10"], new ScriptValue("neg:-9"));
+            CheckEquals(values["r11"], new ScriptValue("other"));
+        }
+
+        public static void DictTempObjectTest()
+        {
+            string sourceCode = @"
+let obj = {
+    name: ""Hanabi"",
+    count: 10,
+    add: (a, b) => a + b
+};
+const r1 = obj.name;
+obj.count += 5;
+const r2 = obj.count;
+obj.extra = ""ok"";
+const r3 = obj[""extra""];
+const r4 = obj.add(3, 4);
+const r5 = obj.Length;
+const r6 = obj.ContainsKey(""name"");
+const empty = null;
+const r7 = empty?.name;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6", "r7");
+            CheckEquals(values["r1"], new ScriptValue("Hanabi"));
+            CheckEquals(values["r2"], new ScriptValue(15));
+            CheckEquals(values["r3"], new ScriptValue("ok"));
+            CheckEquals(values["r4"], new ScriptValue(7));
+            CheckEquals(values["r5"], new ScriptValue(4));
+            CheckEquals(values["r6"], new ScriptValue(true));
+            CheckEquals(values["r7"], ScriptValue.Null);
+        }
+
+        public static void ExceptionTypesTest()
+        {
+            string sourceCode = @"
+let r1 = """";
+try {
+    let d = { a: 1 };
+    let x = d.missing;
+} catch (e: KeyNotFoundException) {
+    r1 = e.Name;
+}
+
+let r2 = """";
+try {
+    let list = [1, 2];
+    let x = list[10];
+} catch (e: IndexOutOfRangeException) {
+    r2 = e.Name;
+}
+
+let r2b = """";
+try {
+    let bad = List(-1);
+} catch (e: ArgumentOutOfRangeException) {
+    r2b = e.Name;
+}
+
+let r3 = """";
+try {
+    let n = int(""not_a_number"");
+} catch (e: FormatException) {
+    r3 = e.Name;
+}
+
+let r4 = """";
+try {
+    let x = 10 % 0;
+} catch (e: DivideByZeroException) {
+    r4 = e.Name;
+}
+
+let r5 = """";
+try {
+    let x = 1 - ""a"";
+} catch (e: TypeException) {
+    r5 = e.Name;
+}
+
+const _, catchErr = catch(int(""bad""));
+const r6 = catchErr.Name;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r2b", "r3", "r4", "r5", "r6");
+            CheckEquals(values["r1"], new ScriptValue("KeyNotFoundException"));
+            CheckEquals(values["r2"], new ScriptValue("IndexOutOfRangeException"));
+            CheckEquals(values["r2b"], new ScriptValue("ArgumentOutOfRangeException"));
+            CheckEquals(values["r3"], new ScriptValue("FormatException"));
+            CheckEquals(values["r4"], new ScriptValue("DivideByZeroException"));
+            CheckEquals(values["r5"], new ScriptValue("TypeException"));
+            CheckEquals(values["r6"], new ScriptValue("FormatException"));
+        }
+
+        public static void IterableLinqTest()
+        {
+            string sourceCode = @"
+const nums = [1, 2, 3, 4, 5];
+const r1 = nums.Aggregate((a, b) => a + b);
+const r2 = nums.Aggregate(10, (a, b) => a + b, acc => acc * 2);
+const r3 = nums.Any();
+const r4 = [].Any();
+const r5 = [2, 3].Prepend(1).Append(4).ToList();
+const r6 = nums.Count(x => x % 2 == 1);
+const r7 = [].DefaultIfEmpty(99).First();
+const r8 = nums.ElementAtOrDefault(10);
+const r9 = nums.First(x => x > 3);
+const r10 = nums.FirstOrDefault(x => x > 100);
+const r11 = nums.Last(x => x < 4);
+const r12 = nums.Single(x => x == 3);
+const r13 = nums.Max(x => -x);
+const r14 = nums.Min(x => -x);
+const r15 = nums.TakeWhile(x => x < 4).ToList();
+const r16 = nums.SkipWhile(x => x < 4).ToList();
+const r17 = nums.WhereWithIndex((x, i) => i % 2 == 0).ToList();
+
+const pairs = [[1, 20], [2, 10], [1, 10]];
+const sorted = pairs.OrderBy(p => p[0]).ThenByDescending(p => p[1]).ToList();
+const r18 = sorted[0][1];
+
+const groups = [1, 2, 3, 4].GroupBy(x => x % 2).ToList();
+const r19 = groups.Length;
+const r20 = groups[0].Key;
+
+const left = [{ id: 1, name: ""A"" }, { id: 2, name: ""B"" }];
+const right = [{ id: 1, score: 100 }, { id: 2, score: 200 }];
+const joined = left.Join(right, l => l.id, r => r.id, (l, r) => $""{l.name}:{r.score}"").ToList();
+const r21 = joined[1];
+
+const dict = left.ToDict(x => x.id);
+const r22 = dict[2].name;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22");
+            CheckEquals(values["r1"], new ScriptValue(15));
+            CheckEquals(values["r2"], new ScriptValue(50));
+            CheckEquals(values["r3"], new ScriptValue(true));
+            CheckEquals(values["r4"], new ScriptValue(false));
+            CheckEquals(values["r5"], new ScriptValue(new List<ScriptValue> { new ScriptValue(1), new ScriptValue(2), new ScriptValue(3), new ScriptValue(4) }));
+            CheckEquals(values["r6"], new ScriptValue(3));
+            CheckEquals(values["r7"], new ScriptValue(99));
+            CheckEquals(values["r8"], ScriptValue.Null);
+            CheckEquals(values["r9"], new ScriptValue(4));
+            CheckEquals(values["r10"], ScriptValue.Null);
+            CheckEquals(values["r11"], new ScriptValue(3));
+            CheckEquals(values["r12"], new ScriptValue(3));
+            CheckEquals(values["r13"], new ScriptValue(-1));
+            CheckEquals(values["r14"], new ScriptValue(-5));
+            CheckEquals(values["r15"], new ScriptValue(new List<ScriptValue> { new ScriptValue(1), new ScriptValue(2), new ScriptValue(3) }));
+            CheckEquals(values["r16"], new ScriptValue(new List<ScriptValue> { new ScriptValue(4), new ScriptValue(5) }));
+            CheckEquals(values["r17"], new ScriptValue(new List<ScriptValue> { new ScriptValue(1), new ScriptValue(3), new ScriptValue(5) }));
+            CheckEquals(values["r18"], new ScriptValue(20));
+            CheckEquals(values["r19"], new ScriptValue(2));
+            CheckEquals(values["r20"], new ScriptValue(1));
+            CheckEquals(values["r21"], new ScriptValue("B:200"));
+            CheckEquals(values["r22"], new ScriptValue("B"));
+        }
+
+        public static void NullAndTypeEqualityTest()
+        {
+            string sourceCode = @"
+const r1 = 1 == int;
+const r2 = 1 != int;
+const r3 = 1.5 == str;
+const r4 = ""hi"" == 123;
+const r5 = true == 1;
+const r6 = null == int;
+const r7 = null != int;
+const r8 = null == null;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8");
+            CheckEquals(values["r1"], new ScriptValue(false));
+            CheckEquals(values["r2"], new ScriptValue(true));
+            CheckEquals(values["r3"], new ScriptValue(false));
+            CheckEquals(values["r4"], new ScriptValue(false));
+            CheckEquals(values["r5"], new ScriptValue(false));
+            CheckEquals(values["r6"], new ScriptValue(false));
+            CheckEquals(values["r7"], new ScriptValue(true));
+            CheckEquals(values["r8"], new ScriptValue(true));
+        }
+
+        public static void EnumTest()
+        {
+            string sourceCode = @"
+enum Color {
+    Red,
+    Green = 10,
+    Blue
+}
+const r1 = Color.Red.Value;
+const r2 = Color.Green.Value;
+const r3 = Color.Blue.Value;
+const r4 = Color.Red == Color.Red;
+const r5 = Color.Red != Color.Green;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5");
+            CheckEquals(values["r1"], new ScriptValue(0));
+            CheckEquals(values["r2"], new ScriptValue(10));
+            CheckEquals(values["r3"], new ScriptValue(1));
+            CheckEquals(values["r4"], new ScriptValue(true));
+            CheckEquals(values["r5"], new ScriptValue(true));
+        }
+
+        public static void BitwiseAndCompoundOpsTest()
+        {
+            string sourceCode = @"
+let x = 10;
+x += 5;
+x -= 3;
+x *= 2;
+x /= 4;
+x %= 5;
+const r1 = x;
+const r2 = (5 & 3) + (5 | 3) + (5 ^ 3) + (1 << 4) + (16 >> 2);
+const r3 = 2 ** 10;
+const r4 = -7 % 3;
+const r5 = ~0;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5");
+            CheckEquals(values["r1"], new ScriptValue(1.0));
+            CheckEquals(values["r2"], new ScriptValue(1 + 7 + 6 + 16 + 4));
+            CheckEquals(values["r3"], new ScriptValue(1024.0));
+            CheckEquals(values["r4"], new ScriptValue(2));
+            CheckEquals(values["r5"], new ScriptValue(-1));
+        }
+
+        public static void OverloadAndMultiReturnTest()
+        {
+            string sourceCode = @"
+fn describe(v: int) => ""int:"" + v;
+fn describe(v: str) => ""str:"" + v;
+fn describe(v, prefix = ""any"") => prefix + "":"" + v;
+
+fn pair(a, b) {
+    return a + 1, b + 2;
+}
+
+const r1 = describe(42);
+const r2 = describe(""ok"");
+const r3 = describe(true);
+const p1, p2 = pair(10, 20);
+const merged = [*[1, 2], *[3, 4]];
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "p1", "p2", "merged");
+            CheckEquals(values["r1"], new ScriptValue("int:42"));
+            CheckEquals(values["r2"], new ScriptValue("str:ok"));
+            CheckEquals(values["r3"], new ScriptValue("any:true"));
+            CheckEquals(values["p1"], new ScriptValue(11));
+            CheckEquals(values["p2"], new ScriptValue(22));
+            CheckEquals(values["merged"], new ScriptValue(new List<ScriptValue> { new ScriptValue(1), new ScriptValue(2), new ScriptValue(3), new ScriptValue(4) }));
+        }
+
+        private static void AssertErrorHasLineAndReason(string code, int expectedLine, string expectedReasonSubstring)
+        {
+            try
+            {
+                var tokens = new NewLexer(code).Tokenize();
+                var parser = new Parser(tokens);
+                var ast = parser.Parse();
+                var interpreter = new Interpreter(ast: ast, existedScope: null, predefinedScope: null, path: "", isMain: true);
+                interpreter.Interpret(true, false);
+                throw new SystemException($"Expected error on line {expectedLine} but succeeded");
+            }
+            catch (Exception ex)
+            {
+                string msg = Interpreter.ExceptionToString(ex);
+                if (!msg.Contains($"Line: {expectedLine}") && !msg.Contains($"line {expectedLine}"))
+                    throw new SystemException($"Expected line {expectedLine} in error message, got:\n{msg}");
+                if (!msg.Contains(expectedReasonSubstring))
+                    throw new SystemException($"Expected '{expectedReasonSubstring}' in error message, got:\n{msg}");
+            }
+        }
+
+        public static void ErrorLineAndReasonTest()
+        {
+            // Runtime undefined variable on line 3
+            AssertErrorHasLineAndReason("let a = 1;\nlet b = 2;\nlet c = unknownVar;", 3, "unknownVar is not defined");
+
+            // Runtime const reassignment on line 2
+            AssertErrorHasLineAndReason("const x = 5;\nx = 10;", 2, "cannot be written");
+
+            // Runtime error inside function on line 3
+            AssertErrorHasLineAndReason("fn boom() {\n    let list = [1];\n    return list[5];\n}\nboom();", 3, "Line: 3");
+
+            // Runtime error inside if-return on line 4
+            AssertErrorHasLineAndReason("fn boom2() {\n    let list = [1];\n    if true {\n        return list[5];\n    }\n}\nboom2();", 4, "Line: 4");
+
+            // Runtime uncaught throw on line 2
+            AssertErrorHasLineAndReason("let a = 1;\nthrow Exception(\"custom failure\");", 2, "custom failure");
+
+            // Runtime invalid while condition on line 2
+            AssertErrorHasLineAndReason("let x = 1;\nwhile x {\n    break;\n}", 2, "Cannot compare");
+
+            // Parse error on line 2
+            AssertErrorHasLineAndReason("let a = 1;\nlet = 2;", 2, "Line: 2");
+
+            // Lexer error on line 2
+            AssertErrorHasLineAndReason("let a = 1;\nlet b = \"unterminated;", 2, "line 2");
+        }
+
+        public static void PerformanceBenchmarkTest()
+        {
+            string sourceCode = @"
+fn fib(n) {
+    if n <= 1 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+let sum = 0;
+for i in range(1000) {
+    sum += i;
+}
+
+const fibResult = fib(20);
+";
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var values = Interpret(sourceCode, out _, "sum", "fibResult");
+            sw.Stop();
+            CheckEquals(values["sum"], new ScriptValue(499500));
+            CheckEquals(values["fibResult"], new ScriptValue(6765));
+            if (sw.ElapsedMilliseconds > 5000)
+                throw new SystemException($"PerformanceBenchmarkTest too slow: {sw.ElapsedMilliseconds}ms");
+        }
+
+        public static void OtherPlusStringTest()
+        {
+            string sourceCode = @"
+class Box {
+    fn ToStr(this) => ""Box()"";
+}
+const r1 = 1 + ""a"";
+const r2 = 3.5 + ""x"";
+const r3 = true + ""!"";
+const r4 = null + ""_end"";
+const r5 = [1, 2] + ""_list"";
+const r6 = Box() + ""_box"";
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6");
+            CheckEquals(values["r1"], new ScriptValue("1a"));
+            CheckEquals(values["r2"], new ScriptValue("3.5x"));
+            CheckEquals(values["r3"], new ScriptValue("true!"));
+            CheckEquals(values["r4"], new ScriptValue("null_end"));
+            CheckEquals(values["r5"], new ScriptValue("[1, 2]_list"));
+            CheckEquals(values["r6"], new ScriptValue("Box()_box"));
+        }
+
+        public static void EasyFunctionAndClassApiTest()
+        {
+            ScriptClass? vecClass = null;
+            vecClass = ScriptClass.CreateClass("Vec2")
+                .AddConstructor(args =>
+                {
+                    args[0].TryObject.BuildInObject = Tuple.Create(
+                        ScriptInt.AsCSharp(args[1].TryObject),
+                        ScriptInt.AsCSharp(args[2].TryObject));
+                    return ScriptValue.Null;
+                }, "x", "y")
+                .AddProperty("X", o => new ScriptValue(((Tuple<long, long>)o.BuildInObject).Item1))
+                .AddProperty("Y", o => new ScriptValue(((Tuple<long, long>)o.BuildInObject).Item2))
+                .AddMethod("Sum", new Func<ScriptObject, long>(o =>
+                {
+                    var t = (Tuple<long, long>)o.BuildInObject;
+                    return t.Item1 + t.Item2;
+                }))
+                .AddStaticMethod("Zero", () => new ScriptValue(new ScriptObject(vecClass, Tuple.Create(0L, 0L))))
+                .AddOperator("+", args =>
+                {
+                    var a = (Tuple<long, long>)args[0].TryObject.BuildInObject;
+                    var b = (Tuple<long, long>)args[1].TryObject.BuildInObject;
+                    var obj = args[0].TryObject.ClassType.Create();
+                    obj.BuildInObject = Tuple.Create(a.Item1 + b.Item1, a.Item2 + b.Item2);
+                    return new ScriptValue(obj);
+                }, "other");
+
+            string code = @"
+const v1 = Vec2(3, 4);
+const v2 = Vec2(1, 2);
+const v3 = v1 + v2;
+const r1 = v3.X;
+const r2 = v3.Y;
+const r3 = v3.Sum();
+const r4 = AddNums(10, 20);
+const r5 = AppName;
+";
+            var tokens = new NewLexer(code).Tokenize();
+            var ast = new Parser(tokens).Parse();
+            var interpreter = new Interpreter(ast, null, null, "", true)
+                .RegisterClass(vecClass)
+                .RegisterFunction("AddNums", new Func<long, long, long>((a, b) => a + b))
+                .RegisterVariable("AppName", "Hanabi", isConstant: true);
+
+            interpreter.Interpret(true, false);
+            CheckEquals(interpreter.CurrentScope.Variables["r1"].Value, new ScriptValue(4));
+            CheckEquals(interpreter.CurrentScope.Variables["r2"].Value, new ScriptValue(6));
+            CheckEquals(interpreter.CurrentScope.Variables["r3"].Value, new ScriptValue(10));
+            CheckEquals(interpreter.CurrentScope.Variables["r4"].Value, new ScriptValue(30));
+            CheckEquals(interpreter.CurrentScope.Variables["r5"].Value, new ScriptValue("Hanabi"));
+        }
+
+        public static void DateTimeAndTimeSpanTest()
+        {
+            string sourceCode = @"
+import ""DateTime""
+import ""TimeSpan""
+
+const dt1 = DateTime(2026, 12, 13, 10, 30, 0);
+const dt2 = dt1.AddDays(2);
+const diff = dt2 - dt1;
+const r1 = diff.TotalHours;
+const ts = TimeSpan.FromMinutes(90);
+const dt3 = dt1 + ts;
+const r2 = dt3.Hour;
+const r3 = dt3.Minute;
+const r4 = DateTime.IsLeapYear(2024);
+const r5 = DateTime.DaysInMonth(2024, 2);
+const r6 = dt2 > dt1;
+const r7 = dt1.TimeOfDay.TotalMinutes;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6", "r7");
+            CheckEquals(values["r1"], new ScriptValue(48.0));
+            CheckEquals(values["r2"], new ScriptValue(12));
+            CheckEquals(values["r3"], new ScriptValue(0));
+            CheckEquals(values["r4"], new ScriptValue(true));
+            CheckEquals(values["r5"], new ScriptValue(29));
+            CheckEquals(values["r6"], new ScriptValue(true));
+            CheckEquals(values["r7"], new ScriptValue(630.0));
+        }
+
+        public static void MultilineEnumConsoleTest()
+        {
+            string[] incompleteLines = new[]
+            {
+                "enum Color {",
+                "enum Color {\n    Red",
+                "enum Color {\n    Red,",
+                "enum Color {\n    Red,\n    Green = 5"
+            };
+            foreach (var snippet in incompleteLines)
+            {
+                var tokens = new NewLexer(snippet).Tokenize();
+                var parser = new Parser(tokens);
+                try
+                {
+                    parser.Parse();
+                    throw new SystemException($"Expected ParseFormatNotCompleteException for: {snippet}");
+                }
+                catch (ParseFormatNotCompleteException) { }
+            }
+
+            string complete = "enum Color {\n    Red,\n    Green = 5\n}\nconst c1 = Color.Red.Value;\nconst c2 = Color.Green.Value;";
+            var values = Interpret(complete, out _, "c1", "c2");
+            CheckEquals(values["c1"], new ScriptValue(0));
+            CheckEquals(values["c2"], new ScriptValue(5));
+        }
     }
 }
 

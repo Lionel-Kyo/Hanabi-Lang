@@ -10,3 +10,4 @@ Console.OutputEncoding = Encoding.UTF8;
 Interpreter.Arguments = args;
 
 HanabiLangTest.TestCases.Run();
+HanabiLangTest.Benchmark.Run();

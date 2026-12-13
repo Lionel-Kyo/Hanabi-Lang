@@ -22,18 +22,25 @@ void ExecuteFile(string[] args)
         path = args[0];
     else
         return;
-    string[] lines = Lexer.ReadScriptToLines(path);
-    var tokens = Lexer.Tokenize(lines);
-    //Console.WriteLine(string.Join("\n", tokens));
-    var parser = new Parser(tokens);
-    var ast = parser.Parse();
-    //Console.WriteLine(string.Join("\n", ast.Nodes));
 
-    path = Path.GetFullPath(path).Replace("\\", "/");
-    DateTime lastWriteTimeUtc = File.GetLastWriteTimeUtc(path);
-    Interpreter interpreter = new Interpreter(ast: ast, existedScope: null, predefinedScope: null, path: path, isMain: true);
-    ImportedItems.Files[path] = Tuple.Create(lastWriteTimeUtc, interpreter);
-    interpreter.Interpret(false, false);
+    try
+    {
+        string code = File.ReadAllText(path);
+        var tokens = new NewLexer(code).Tokenize();
+        var parser = new Parser(tokens);
+        var ast = parser.Parse();
+
+        path = Path.GetFullPath(path).Replace("\\", "/");
+        DateTime lastWriteTimeUtc = File.GetLastWriteTimeUtc(path);
+        Interpreter interpreter = new Interpreter(ast: ast, existedScope: null, predefinedScope: null, path: path, isMain: true);
+        ImportedItems.Files[path] = Tuple.Create(lastWriteTimeUtc, interpreter);
+        interpreter.Interpret(false, false);
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine(Interpreter.ExceptionToString(ex));
+        Environment.ExitCode = ex.HResult != 0 ? ex.HResult : 1;
+    }
 }
 
 void Start()

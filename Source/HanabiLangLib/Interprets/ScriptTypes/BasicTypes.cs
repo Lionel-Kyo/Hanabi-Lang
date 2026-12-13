@@ -16,6 +16,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public static readonly ScriptTypeClass TypeClass = new ScriptTypeClass();
         public static readonly SciptFunctionClass FunctionClass = new SciptFunctionClass();
         public static readonly ScriptIterable Iterable = new ScriptIterable();
+        public static readonly ScriptGrouping Grouping = new ScriptGrouping();
         public static readonly ScriptUnzipable Unzipable = new ScriptUnzipable();
         public static readonly ScriptInt Int = new ScriptInt();
         public static readonly ScriptFloat Float = new ScriptFloat();
@@ -28,10 +29,51 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public static readonly ScriptRange Range = new ScriptRange();
         public static readonly ScriptSlice Slice = new ScriptSlice();
         public static readonly ScriptException Exception = new ScriptException();
+        public static readonly ScriptException ArgumentException = new ScriptException("ArgumentException", Exception);
+        public static readonly ScriptException ArgumentOutOfRangeException = new ScriptException("ArgumentOutOfRangeException", ArgumentException);
+        public static readonly ScriptException DivideByZeroException = new ScriptException("DivideByZeroException", Exception);
+        public static readonly ScriptException FormatException = new ScriptException("FormatException", Exception);
+        public static readonly ScriptException IndexOutOfRangeException = new ScriptException("IndexOutOfRangeException", Exception);
+        public static readonly ScriptException InvalidOperationException = new ScriptException("InvalidOperationException", Exception);
+        public static readonly ScriptException KeyNotFoundException = new ScriptException("KeyNotFoundException", Exception);
+        public static readonly ScriptException NotImplementedException = new ScriptException("NotImplementedException", Exception);
+        public static readonly ScriptException NullReferenceException = new ScriptException("NullReferenceException", Exception);
+        public static readonly ScriptException TypeException = new ScriptException("TypeException", Exception);
+        public static readonly ScriptException RuntimeException = new ScriptException("RuntimeException", Exception);
+
+        public static ScriptObject CreateExceptionObject(Exception ex)
+        {
+            if (ex is HanibiException hex)
+                return hex.ExceptionObject;
+            if (ex is ArgumentOutOfRangeException)
+                return ArgumentOutOfRangeException.Create(ex);
+            if (ex is ArgumentException)
+                return ArgumentException.Create(ex);
+            if (ex is DivideByZeroException)
+                return DivideByZeroException.Create(ex);
+            if (ex is FormatException)
+                return FormatException.Create(ex);
+            if (ex is IndexOutOfRangeException)
+                return IndexOutOfRangeException.Create(ex);
+            if (ex is KeyNotFoundException)
+                return KeyNotFoundException.Create(ex);
+            if (ex is InvalidOperationException)
+                return InvalidOperationException.Create(ex);
+            if (ex is NotImplementedException)
+                return NotImplementedException.Create(ex);
+            if (ex is NullReferenceException)
+                return NullReferenceException.Create(ex);
+            if (ex is ScriptTypeMismatchException || ex is InvalidCastException)
+                return TypeException.Create(ex);
+            if (ex is SystemException)
+                return RuntimeException.Create(ex);
+            return Exception.Create(ex);
+        }
         public static readonly ScriptCatchedExpression CatchedExpression = new ScriptCatchedExpression();
         public static readonly ScriptEnum Enum = new ScriptEnum();
         public static readonly ScriptFnEvent FnEvent = new ScriptFnEvent();
         public static readonly ScriptJson5 Json5 = new ScriptJson5();
+        public static readonly ScriptTimeSpan TimeSpan = new ScriptTimeSpan();
         public static readonly ScriptDateTime DateTime = new ScriptDateTime();
     }
 }

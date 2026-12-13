@@ -53,6 +53,45 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(result);
             }, null, false, null);
 
+            this.AddFunction("Aggregate", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("func")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                ScriptFns func = args[1].TryFunction;
+                return iter.Aggregate((acc, x) => func.Call(null, acc, x));
+            });
+
+            this.AddFunction("Aggregate", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("seed"),
+                new FnParameter("func")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                ScriptValue seed = args[1];
+                ScriptFns func = args[2].TryFunction;
+                return iter.Aggregate(seed, (acc, x) => func.Call(null, acc, x));
+            });
+
+            this.AddFunction("Aggregate", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("seed"),
+                new FnParameter("func"),
+                new FnParameter("resultSelector")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                ScriptValue seed = args[1];
+                ScriptFns func = args[2].TryFunction;
+                ScriptFns resultSelector = args[3].TryFunction;
+                return iter.Aggregate(seed, (acc, x) => func.Call(null, acc, x), acc => resultSelector.Call(null, acc));
+            });
+
             this.AddFunction("All", new List<FnParameter>()
             {
                 new FnParameter("this"),
@@ -72,6 +111,15 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             this.AddFunction("Any", new List<FnParameter>()
             {
                 new FnParameter("this"),
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                return new ScriptValue(iter.Any());
+            });
+
+            this.AddFunction("Any", new List<FnParameter>()
+            {
+                new FnParameter("this"),
                 new FnParameter("predicate")
             }, args =>
             {
@@ -83,6 +131,26 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                     return ScriptBool.AsCSharp(callResult);
                 });
                 return new ScriptValue(result);
+            });
+
+            this.AddFunction("Append", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("element")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                return new ScriptValue(BasicTypes.Iterable.Create(iter.Append(args[1])));
+            });
+
+            this.AddFunction("Prepend", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("element")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                return new ScriptValue(BasicTypes.Iterable.Create(iter.Prepend(args[1])));
             });
 
             this.AddFunction("Average", new List<FnParameter>()
@@ -167,6 +235,28 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(result);
             });
 
+            this.AddFunction("Count", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("predicate")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                ScriptFns predicate = args[1].TryFunction;
+                var result = iter.Count(x => ScriptBool.AsCSharp(predicate.Call(null, x).TryObject));
+                return new ScriptValue(result);
+            });
+
+            this.AddFunction("DefaultIfEmpty", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("defaultValue", (ScriptClass)null, new ScriptValue(), false)
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                return new ScriptValue(BasicTypes.Iterable.Create(iter.DefaultIfEmpty(args[1])));
+            });
+
             this.AddFunction("Distinct", new List<FnParameter>()
             {
                 new FnParameter("this"),
@@ -186,6 +276,18 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 TryGetIterable(args[0].TryObject, out var iter);
                 var result = iter.ElementAt(ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject)));
                 return result;
+            });
+
+            this.AddFunction("ElementAtOrDefault", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("index", BasicTypes.Int)
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                int index = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
+                var result = iter.ElementAtOrDefault(index);
+                return result ?? ScriptValue.Null;
             });
 
             this.AddFunction("Except", new List<FnParameter>()
@@ -210,37 +312,75 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return result;
             });
 
-            //this.AddFunction("GroupBy", new List<FnParameter>()
-            //{
-            //     new FnParameter("this"),
-            //     new FnParameter("predicate")
-            //}, args =>
-            //{
-            //    TryGetIterable(args[0].TryObject, out var iter);
-            //    ScriptFns predicate = args[1].TryFunction;
-            //    var result = iter.GroupBy(x =>
-            //    {
-            //        ScriptObject matchResult = (ScriptObject)predicate.Call(null, x).Value;
-            //        return matchResult;
-            //    });
-            //    return new ScriptValue(BasicTypes.Enumerator.Create(result));
-            //});
+            this.AddFunction("First", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("predicate")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                ScriptFns predicate = args[1].TryFunction;
+                return iter.First(x => ScriptBool.AsCSharp(predicate.Call(null, x).TryObject));
+            });
 
-            //this.AddFunction("GroupJoin", new List<FnParameter>()
-            //{
-            //     new FnParameter("this"),
-            //     new FnParameter("predicate")
-            //}, args =>
-            //{
-            //    TryGetIterable(args[0].TryObject, out var iter);
-            //    ScriptFns predicate = args[1].TryFunction;
-            //    var result = iter.GroupJoin(x =>
-            //    {
-            //        ScriptObject matchResult = (ScriptObject)predicate.Call(null, x).Value;
-            //        return matchResult;
-            //    });
-            //    return new ScriptValue(BasicTypes.Enumerator.Create(result));
-            //});
+            this.AddFunction("FirstOrDefault", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("predicate", (ScriptClass)null, new ScriptValue(), false)
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                if (args[1].IsNull)
+                    return iter.FirstOrDefault() ?? ScriptValue.Null;
+                ScriptFns predicate = args[1].TryFunction;
+                return iter.FirstOrDefault(x => ScriptBool.AsCSharp(predicate.Call(null, x).TryObject)) ?? ScriptValue.Null;
+            });
+
+            this.AddFunction("GroupBy", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("keySelector"),
+                new FnParameter("elementSelector", (ScriptClass)null, new ScriptValue(), false)
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                ScriptFns keySelector = args[1].TryFunction;
+                if (args[2].IsNull)
+                {
+                    var grouped = iter.GroupBy(x => keySelector.Call(null, x))
+                        .Select(g => new ScriptValue(BasicTypes.Grouping.Create(g)));
+                    return new ScriptValue(BasicTypes.Iterable.Create(grouped));
+                }
+                else
+                {
+                    ScriptFns elementSelector = args[2].TryFunction;
+                    var grouped = iter.GroupBy(x => keySelector.Call(null, x), x => elementSelector.Call(null, x))
+                        .Select(g => new ScriptValue(BasicTypes.Grouping.Create(g)));
+                    return new ScriptValue(BasicTypes.Iterable.Create(grouped));
+                }
+            });
+
+            this.AddFunction("GroupJoin", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("inner", BasicTypes.Iterable),
+                new FnParameter("outerKeySelector"),
+                new FnParameter("innerKeySelector"),
+                new FnParameter("resultSelector")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var outer);
+                TryGetIterable(args[1].TryObject, out var inner);
+                ScriptFns outerKeySelector = args[2].TryFunction;
+                ScriptFns innerKeySelector = args[3].TryFunction;
+                ScriptFns resultSelector = args[4].TryFunction;
+                var result = outer.GroupJoin(
+                    inner,
+                    o => outerKeySelector.Call(null, o),
+                    i => innerKeySelector.Call(null, i),
+                    (o, innerGroup) => resultSelector.Call(null, o, new ScriptValue(BasicTypes.Iterable.Create(innerGroup))));
+                return new ScriptValue(BasicTypes.Iterable.Create(result));
+            });
 
             this.AddFunction("Intersect", new List<FnParameter>()
             {
@@ -254,21 +394,27 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(BasicTypes.Iterable.Create(result));
             });
 
-            //this.AddFunction("Join", new List<FnParameter>()
-            //{
-            //     new FnParameter("this"),
-            //     new FnParameter("predicate")
-            //}, args =>
-            //{
-            //    TryGetIterable(args[0].TryObject, out var iter);
-            //    ScriptFns predicate = args[1].TryFunction;
-            //    var result = iter.Join(x =>
-            //    {
-            //        ScriptObject matchResult = (ScriptObject)predicate.Call(null, x).Value;
-            //        return matchResult;
-            //    });
-            //    return new ScriptValue(BasicTypes.Enumerator.Create(result));
-            //});
+            this.AddFunction("Join", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("inner", BasicTypes.Iterable),
+                new FnParameter("outerKeySelector"),
+                new FnParameter("innerKeySelector"),
+                new FnParameter("resultSelector")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var outer);
+                TryGetIterable(args[1].TryObject, out var inner);
+                ScriptFns outerKeySelector = args[2].TryFunction;
+                ScriptFns innerKeySelector = args[3].TryFunction;
+                ScriptFns resultSelector = args[4].TryFunction;
+                var result = outer.Join(
+                    inner,
+                    o => outerKeySelector.Call(null, o),
+                    i => innerKeySelector.Call(null, i),
+                    (o, i) => resultSelector.Call(null, o, i));
+                return new ScriptValue(BasicTypes.Iterable.Create(result));
+            });
 
             this.AddFunction("Last", new List<FnParameter>()
             {
@@ -280,24 +426,54 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return result;
             });
 
-            this.AddFunction("Max", new List<FnParameter>()
+            this.AddFunction("Last", new List<FnParameter>()
             {
                 new FnParameter("this"),
+                new FnParameter("predicate")
             }, args =>
             {
                 TryGetIterable(args[0].TryObject, out var iter);
-                var result = iter.Max();
-                return result;
+                ScriptFns predicate = args[1].TryFunction;
+                return iter.Last(x => ScriptBool.AsCSharp(predicate.Call(null, x).TryObject));
+            });
+
+            this.AddFunction("LastOrDefault", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("predicate", (ScriptClass)null, new ScriptValue(), false)
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                if (args[1].IsNull)
+                    return iter.LastOrDefault() ?? ScriptValue.Null;
+                ScriptFns predicate = args[1].TryFunction;
+                return iter.LastOrDefault(x => ScriptBool.AsCSharp(predicate.Call(null, x).TryObject)) ?? ScriptValue.Null;
+            });
+
+            this.AddFunction("Max", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("selector", (ScriptClass)null, new ScriptValue(), false)
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                if (args[1].IsNull)
+                    return iter.Max();
+                ScriptFns selector = args[1].TryFunction;
+                return iter.Max(x => selector.Call(null, x));
             });
 
             this.AddFunction("Min", new List<FnParameter>()
             {
                 new FnParameter("this"),
+                new FnParameter("selector", (ScriptClass)null, new ScriptValue(), false)
             }, args =>
             {
                 TryGetIterable(args[0].TryObject, out var iter);
-                var result = iter.Min();
-                return result;
+                if (args[1].IsNull)
+                    return iter.Min();
+                ScriptFns selector = args[1].TryFunction;
+                return iter.Min(x => selector.Call(null, x));
             });
 
             this.AddFunction("OrderBy", new List<FnParameter>()
@@ -329,6 +505,34 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                     ScriptValue callResult = keySelector.Call(null, x);
                     return callResult;
                 });
+                return new ScriptValue(BasicTypes.Iterable.Create(result));
+            });
+
+            this.AddFunction("ThenBy", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("keySelector")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                if (!(iter is IOrderedEnumerable<ScriptValue> ordered))
+                    throw new InvalidOperationException("ThenBy can only be called after OrderBy or OrderByDescending");
+                ScriptFns keySelector = args[1].TryFunction;
+                var result = ordered.ThenBy(x => keySelector.Call(null, x));
+                return new ScriptValue(BasicTypes.Iterable.Create(result));
+            });
+
+            this.AddFunction("ThenByDescending", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("keySelector")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                if (!(iter is IOrderedEnumerable<ScriptValue> ordered))
+                    throw new InvalidOperationException("ThenByDescending can only be called after OrderBy or OrderByDescending");
+                ScriptFns keySelector = args[1].TryFunction;
+                var result = ordered.ThenByDescending(x => keySelector.Call(null, x));
                 return new ScriptValue(BasicTypes.Iterable.Create(result));
             });
 
@@ -430,6 +634,30 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return result;
             });
 
+            this.AddFunction("Single", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("predicate")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                ScriptFns predicate = args[1].TryFunction;
+                return iter.Single(x => ScriptBool.AsCSharp(predicate.Call(null, x).TryObject));
+            });
+
+            this.AddFunction("SingleOrDefault", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("predicate", (ScriptClass)null, new ScriptValue(), false)
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                if (args[1].IsNull)
+                    return iter.SingleOrDefault() ?? ScriptValue.Null;
+                ScriptFns predicate = args[1].TryFunction;
+                return iter.SingleOrDefault(x => ScriptBool.AsCSharp(predicate.Call(null, x).TryObject)) ?? ScriptValue.Null;
+            });
+
             this.AddFunction("Skip", new List<FnParameter>()
             {
                 new FnParameter("this"),
@@ -438,6 +666,18 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 TryGetIterable(args[0].TryObject, out var iter);
                 var result = iter.Skip(ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject)));
+                return new ScriptValue(BasicTypes.Iterable.Create(result));
+            });
+
+            this.AddFunction("SkipWhile", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("predicate")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                ScriptFns predicate = args[1].TryFunction;
+                var result = iter.SkipWhile(x => ScriptBool.AsCSharp(predicate.Call(null, x).TryObject));
                 return new ScriptValue(BasicTypes.Iterable.Create(result));
             });
 
@@ -498,18 +738,38 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(BasicTypes.Iterable.Create(result));
             });
 
+            this.AddFunction("TakeWhile", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("predicate")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                ScriptFns predicate = args[1].TryFunction;
+                var result = iter.TakeWhile(x => ScriptBool.AsCSharp(predicate.Call(null, x).TryObject));
+                return new ScriptValue(BasicTypes.Iterable.Create(result));
+            });
+
             this.AddFunction("ToDict", new List<FnParameter>()
             {
                 new FnParameter("this"),
                 new FnParameter("keySelector"),
-                new FnParameter("elementSelector")
+                new FnParameter("elementSelector", (ScriptClass)null, new ScriptValue(), false)
             }, args =>
             {
                 TryGetIterable(args[0].TryObject, out var iter);
                 ScriptFns keySelector = args[1].TryFunction;
-                ScriptFns elementSelector = args[2].TryFunction;
-                var result = iter.ToDictionary(x => keySelector.Call(null, x), y => elementSelector.Call(null, y));
-                return new ScriptValue(result);
+                if (args[2].IsNull)
+                {
+                    var result = iter.ToDictionary(x => keySelector.Call(null, x));
+                    return new ScriptValue(result);
+                }
+                else
+                {
+                    ScriptFns elementSelector = args[2].TryFunction;
+                    var result = iter.ToDictionary(x => keySelector.Call(null, x), y => elementSelector.Call(null, y));
+                    return new ScriptValue(result);
+                }
             });
 
             this.AddFunction("ToList", new List<FnParameter>()
@@ -545,6 +805,22 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 var result = iter.Where(x =>
                 {
                     ScriptObject callResult = predicate.Call(null, x).TryObject;
+                    return ScriptBool.AsCSharp(callResult);
+                });
+                return new ScriptValue(BasicTypes.Iterable.Create(result));
+            });
+
+            this.AddFunction("WhereWithIndex", new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("predicate")
+            }, args =>
+            {
+                TryGetIterable(args[0].TryObject, out var iter);
+                ScriptFns predicate = args[1].TryFunction;
+                var result = iter.Where((x, i) =>
+                {
+                    ScriptObject callResult = predicate.Call(null, x, new ScriptValue(i)).TryObject;
                     return ScriptBool.AsCSharp(callResult);
                 });
                 return new ScriptValue(BasicTypes.Iterable.Create(result));

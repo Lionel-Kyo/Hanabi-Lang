@@ -12,26 +12,27 @@ namespace HanabiLangLib.Interprets.ScriptTypes
 {
     public class ScriptObject : ScriptType
     {
-        internal ScriptScope Scope { get; private set; }
+        private ScriptScope scope;
+        internal ScriptScope Scope => scope ?? (scope = new ScriptScope(this, ClassType.Scope));
         public ScriptClass ClassType { get; private set; }
         public object BuildInObject { get; set; }
 
         public ScriptObject(ScriptClass objectClass, object buildInObject = null)
         {
             this.ClassType = objectClass;
-            this.Scope = new ScriptScope(this, objectClass.Scope);
             this.BuildInObject = buildInObject;
 
             if (objectClass.Body != null && objectClass.Body.Count > 0)
             {
-                ScriptScope initalizeVariablesScope = new ScriptScope(new ScriptFn(new List<FnParameter>() { new FnParameter("this") }, new List<AstNode>(), this.Scope, true, AccessibilityLevel.Private), this.Scope);
+                this.scope = new ScriptScope(this, objectClass.Scope);
+                ScriptScope initalizeVariablesScope = new ScriptScope(new ScriptFn(new List<FnParameter>() { new FnParameter("this") }, new List<AstNode>(), this.scope, true, AccessibilityLevel.Private), this.scope);
                 initalizeVariablesScope.Variables["this"] = new ScriptVariable("this", null, new ScriptValue(this), true, true, AccessibilityLevel.Private);
                 foreach (object item in objectClass.Body)
                 {
                     if (item is VariableDefinitionNode)
-                        Interpreter.VariableDefinition((VariableDefinitionNode)item, this.Scope, initalizeVariablesScope);
+                        Interpreter.VariableDefinition((VariableDefinitionNode)item, this.scope, initalizeVariablesScope);
                     else if (item is ScriptVariable)
-                        this.Scope.Variables[((ScriptVariable)item).Name] = (ScriptVariable)item;
+                        this.scope.Variables[((ScriptVariable)item).Name] = (ScriptVariable)item;
                 }
             }
         }
@@ -40,9 +41,9 @@ namespace HanabiLangLib.Interprets.ScriptTypes
 
         public bool TryGetValue(string name, out ScriptVariable value)
         {
-            if (this.Scope.TryGetValue(name, out value))
-                return true;
-            return false;
+            if (this.scope != null)
+                return this.scope.TryGetValue(name, out value);
+            return this.ClassType.Scope.TryGetValue(name, out value);
         }
 
         public bool IsTypeOrSubOf(ScriptClass type)
