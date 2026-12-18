@@ -21,29 +21,29 @@ namespace HanabiLangLib.Interprets.Exceptions
         public ScriptException(string name, ScriptClass superClass) :
             base(name, superClass == null ? null : new List<ScriptClass> { superClass }, isStatic: false)
         {
+            this.AddFunction(OBJECT_INITIALZATION, new List<FnParameter>() { new FnParameter("this") }, args =>
+            {
+                ScriptObject _this = (ScriptObject)args[0].Value;
+                _this.BuildInObject = new HanibiException(_this);
+
+                return ScriptValue.Null;
+            });
+
+            this.AddFunction(OBJECT_INITIALZATION, new List<FnParameter>()
+            {
+                new FnParameter("this"),
+                new FnParameter("message", BasicTypes.Str)
+            }, args =>
+            {
+                ScriptObject _this = (ScriptObject)args[0].Value;
+                ScriptObject message = (ScriptObject)args[1].Value;
+                _this.BuildInObject = new HanibiException(_this, (string)message.BuildInObject);
+
+                return ScriptValue.Null;
+            });
+
             if (superClass == null)
             {
-                this.AddFunction(OBJECT_INITIALZATION, new List<FnParameter>() { new FnParameter("this") }, args =>
-                {
-                    ScriptObject _this = (ScriptObject)args[0].Value;
-                    _this.BuildInObject = new HanibiException(_this);
-
-                    return ScriptValue.Null;
-                });
-
-                this.AddFunction(OBJECT_INITIALZATION, new List<FnParameter>()
-                {
-                    new FnParameter("this"),
-                    new FnParameter("message", BasicTypes.Str)
-                }, args =>
-                {
-                    ScriptObject _this = (ScriptObject)args[0].Value;
-                    ScriptObject message = (ScriptObject)args[1].Value;
-                    _this.BuildInObject = new HanibiException(_this, (string)message.BuildInObject);
-
-                    return ScriptValue.Null;
-                });
-
                 AddVariable("Name", args =>
                 {
                     ScriptObject _this = (ScriptObject)args[0].Value;

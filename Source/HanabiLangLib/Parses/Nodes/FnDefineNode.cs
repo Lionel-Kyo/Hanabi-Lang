@@ -35,8 +35,10 @@ namespace HanabiLangLib.Parses.Nodes
         public List<AstNode> Body { get; private set; }
         public bool IsStatic { get; private set; }
         public AccessibilityLevel Level { get; private set; }
+        public bool IsAsync { get; private set; }
+        internal List<Interprets.ScriptTypes.FnParameter> CachedSimpleParameters { get; set; }
 
-        public FnDefineNode(string name, List<FnDefineParameter> parameters, AstNode returnType, List<AstNode> body, bool isStatic, AccessibilityLevel level)
+        public FnDefineNode(string name, List<FnDefineParameter> parameters, AstNode returnType, List<AstNode> body, bool isStatic, AccessibilityLevel level, bool isAsync = false)
         {
             this.Name = name;
             this.Parameters = parameters;
@@ -44,6 +46,7 @@ namespace HanabiLangLib.Parses.Nodes
             this.Body = body;
             this.IsStatic = isStatic;
             this.Level = level;
+            this.IsAsync = isAsync;
         }
 
         public void ChangeToConstructorName(string className)
@@ -82,14 +85,14 @@ namespace HanabiLangLib.Parses.Nodes
 
     class FnDefineStatementNode : FnDefineNode, IStatementNode
     {
-        public FnDefineStatementNode(string name, List<FnDefineParameter> parameters, AstNode returnType, List<AstNode> body, bool isStatic, AccessibilityLevel level) : base(name, parameters, returnType, body, isStatic, level)
+        public FnDefineStatementNode(string name, List<FnDefineParameter> parameters, AstNode returnType, List<AstNode> body, bool isStatic, AccessibilityLevel level, bool isAsync = false) : base(name, parameters, returnType, body, isStatic, level, isAsync)
         {
         }
     }
 
     class FnDefineExpressionNode : FnDefineNode, IExpressionNode
     {
-        public FnDefineExpressionNode(string name, List<FnDefineParameter> parameters, AstNode returnType, List<AstNode> body, bool isStatic, AccessibilityLevel level) : base(name, parameters, returnType, body, isStatic, level)
+        public FnDefineExpressionNode(string name, List<FnDefineParameter> parameters, AstNode returnType, List<AstNode> body, bool isStatic, AccessibilityLevel level, bool isAsync = false) : base(name, parameters, returnType, body, isStatic, level, isAsync)
         {
         }
     }

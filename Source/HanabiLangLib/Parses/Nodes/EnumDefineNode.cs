@@ -9,10 +9,10 @@ namespace HanabiLangLib.Parses.Nodes
     class EnumDefineNode : AstNode, IStatementNode
     {
         public string Name { get; private set; }
-        public Dictionary<string, AstNode> Members { get; private set; }
+        public List<KeyValuePair<string, AstNode>> Members { get; private set; }
         public AccessibilityLevel Level { get; private set; }
 
-        public EnumDefineNode(string name, Dictionary<string, AstNode> members, AccessibilityLevel level)
+        public EnumDefineNode(string name, List<KeyValuePair<string, AstNode>> members, AccessibilityLevel level)
         {
             this.Name = name;
             this.Members = members;

@@ -17,24 +17,12 @@ else
 
 void ExecuteFile(string[] args)
 {
-    string path;
-    if (args.Length > 0 && File.Exists(args[0]))
-        path = args[0];
-    else
+    if (args.Length <= 0 || !File.Exists(args[0]))
         return;
 
     try
     {
-        string code = File.ReadAllText(path);
-        var tokens = new NewLexer(code).Tokenize();
-        var parser = new Parser(tokens);
-        var ast = parser.Parse();
-
-        path = Path.GetFullPath(path).Replace("\\", "/");
-        DateTime lastWriteTimeUtc = File.GetLastWriteTimeUtc(path);
-        Interpreter interpreter = new Interpreter(ast: ast, existedScope: null, predefinedScope: null, path: path, isMain: true);
-        ImportedItems.Files[path] = Tuple.Create(lastWriteTimeUtc, interpreter);
-        interpreter.Interpret(false, false);
+        Interpreter.ExecuteFile(args[0], isThrowException: false, isMain: true);
     }
     catch (Exception ex)
     {

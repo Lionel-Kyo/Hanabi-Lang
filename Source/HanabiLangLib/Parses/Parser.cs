@@ -29,6 +29,38 @@ namespace HanabiLangLib.Parses
         private Token CurrentToken => this.tokens[this.currentTokenIndex];
         private Token LastToken => this.currentTokenIndex > 0 ? this.tokens[this.currentTokenIndex - 1] : null;
 
+        private bool IsLambdaLookahead(int openParenIndex)
+        {
+            if (openParenIndex < 0 || openParenIndex >= this.tokens.Count ||
+                this.tokens[openParenIndex].Type != TokenType.OPEN_ROUND_BRACKET)
+                return false;
+
+            int depth = 0;
+            int idx = openParenIndex;
+            while (idx < this.tokens.Count)
+            {
+                var t = this.tokens[idx].Type;
+                if (t == TokenType.OPEN_ROUND_BRACKET)
+                    depth++;
+                else if (t == TokenType.CLOSE_ROUND_BRACKET)
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        idx++;
+                        break;
+                    }
+                }
+                idx++;
+            }
+
+            if (depth != 0 || idx >= this.tokens.Count)
+                return false;
+
+            var next = this.tokens[idx].Type;
+            return next == TokenType.DOUBLE_ARROW || next == TokenType.SINGLE_ARROW;
+        }
+
         private static T WithLoc<T>(T node, Token token) where T : AstNode
         {
             if (token != null)
@@ -189,54 +221,27 @@ namespace HanabiLangLib.Parses
                     return new ConstValueNode(ScriptValue.Null, currentToken.Pos, currentToken.Line);
                 case TokenType.OPEN_ROUND_BRACKET:
                     {
-                        // Check if it is a lambda function
-                        int lastCurrentIndex = this.currentTokenIndex;
-                        try
+                        if (IsLambdaLookahead(this.currentTokenIndex))
                         {
                             return FnDefinition(false, AccessibilityLevel.Public, true, false);
                         }
-                        catch (NotLambdaParseException)
-                        {
-
-                            // Check if round bracket priority
-                            // adjust currentTokenIndex shifted when checking arrow function
-                            currentTokenIndex = lastCurrentIndex;
-                            this.Expect(TokenType.OPEN_ROUND_BRACKET);
-                            var expression = this.Expression();
-                            this.Expect(TokenType.CLOSE_ROUND_BRACKET);
-
-                            return expression;
-                        }
+                        this.Expect(TokenType.OPEN_ROUND_BRACKET);
+                        var expression = this.Expression();
+                        this.Expect(TokenType.CLOSE_ROUND_BRACKET);
+                        return expression;
                     }
                 case TokenType.OPERATOR:
                     {
-                        this.Expect(TokenType.OPERATOR);
-
-                        // Unary operator
-                        switch (currentToken.Raw)
+                        // Prefix increment/decrement
+                        if (currentToken.Raw == "++" || currentToken.Raw == "--")
                         {
-                            // Unary operator
-                            case "~":
-                            case "!":
-                            case "+":
-                            case "-":
-                            case "*":
-                                {
-                                    var expression = this.TermDot(skipIndexer, skipArrowFn);
-                                    return WithLoc(new UnaryNode(expression, currentToken.Raw), currentToken);
-                                }
-                             // Prefix increment/decrement
-                            case "++":
-                            case "--":
-                                {
-                                    var expression = this.TermDot(skipIndexer, skipArrowFn);
-                                    return WithLoc(new UnaryNode(expression, $"^{currentToken.Raw}"), currentToken);
-                                }
-                            default:
-                                throw new ParseException(
-                                    "Unexpected token: " + currentToken.Raw + ", " + currentToken.Type,
-                                    currentToken);
+                            this.Expect(TokenType.OPERATOR);
+                            var expression = this.TermDot(skipIndexer, skipArrowFn);
+                            return WithLoc(new UnaryNode(expression, $"^{currentToken.Raw}"), currentToken);
                         }
+                        throw new ParseException(
+                            "Unexpected token: " + currentToken.Raw + ", " + currentToken.Type,
+                            currentToken);
                     }
                 case TokenType.OPEN_SQURE_BRACKET:
                     {
@@ -327,6 +332,22 @@ namespace HanabiLangLib.Parses
                         return this.Identifier(skipIndexer);
                     else if (currentToken.Raw == "catch")
                         return this.CatchExpression();
+                    else if (currentToken.Raw == "await")
+                    {
+                        this.Expect(TokenType.KEYWORD);
+                        return WithLoc(new AwaitNode(this.TermDot(skipIndexer, skipArrowFn)), currentToken);
+                    }
+                    else if (currentToken.Raw == "async")
+                    {
+                        this.Expect(TokenType.KEYWORD);
+                        if (!this.HasToken)
+                            throw new ParseFormatNotCompleteException("Expected lambda parameters after 'async'", currentToken);
+                        if (this.CurrentToken.Type == TokenType.IDENTIFIER)
+                            return this.FnDefinition(false, AccessibilityLevel.Public, true, true, isAsync: true);
+                        if (this.CurrentToken.Type == TokenType.OPEN_ROUND_BRACKET)
+                            return this.FnDefinition(false, AccessibilityLevel.Public, true, false, isAsync: true);
+                        throw new ParseException($"Unexpected token '{this.CurrentToken.Raw}' after 'async'", this.CurrentToken);
+                    }
                     throw new ParseException($"Unexpected keyword: {currentToken.Raw}", currentToken);
                 default:
                     break;
@@ -379,26 +400,45 @@ namespace HanabiLangLib.Parses
         {
             var left = this.TermDot(skipIndexer, skipArrowFn);
 
-            while (HasToken && (CurrentToken.Raw == "**"))
+            if (HasToken && CurrentToken.Type == TokenType.OPERATOR && CurrentToken.Raw == "**")
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = WithLoc(new ExpressionNode(left, this.TermDot(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
+                left = WithLoc(new ExpressionNode(left, this.TermUnary(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
         }
 
+        private AstNode TermUnary(bool skipIndexer, bool skipArrowFn)
+        {
+            if (HasToken && CurrentToken.Type == TokenType.OPERATOR)
+            {
+                var currentToken = CurrentToken;
+                switch (currentToken.Raw)
+                {
+                    case "~":
+                    case "!":
+                    case "+":
+                    case "-":
+                    case "*":
+                        this.Expect(TokenType.OPERATOR);
+                        return WithLoc(new UnaryNode(this.TermUnary(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
+                }
+            }
+            return this.TermArithmetic1(skipIndexer, skipArrowFn);
+        }
+
         private AstNode TermArithmetic2(bool skipIndexer, bool skipArrowFn)
         {
-            var left = this.TermArithmetic1(skipIndexer, skipArrowFn);
+            var left = this.TermUnary(skipIndexer, skipArrowFn);
 
             while (HasToken &&
                 (CurrentToken.Raw == "*" || CurrentToken.Raw == "/" || CurrentToken.Raw == "%"))
             {
                 var currentToken = CurrentToken;
                 this.Expect(TokenType.OPERATOR);
-                left = WithLoc(new ExpressionNode(left, this.TermArithmetic1(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
+                left = WithLoc(new ExpressionNode(left, this.TermUnary(skipIndexer, skipArrowFn), currentToken.Raw), currentToken);
             }
 
             return left;
@@ -1204,7 +1244,7 @@ namespace HanabiLangLib.Parses
             return new ImportNode(importPath, imports, asName, keywordToken.Pos, keywordToken.Line);
         }
 
-        private AstNode FnDefinition(bool isStatic, AccessibilityLevel level, bool isLambdaFn = false, bool isOneParam = false)
+        private AstNode FnDefinition(bool isStatic, AccessibilityLevel level, bool isLambdaFn = false, bool isOneParam = false, bool isAsync = false)
         {
             bool isClassMember = this.parseScopes.Count > 0 && this.parseScopes.Peek() == ParseScope.Class;
 
@@ -1404,9 +1444,9 @@ namespace HanabiLangLib.Parses
                 throw new ParseException("Non-static class fn without this parameter", this.LastToken);
 
             if (isLambdaFn)
-                return WithLoc(new FnDefineExpressionNode(functionName, parameters, returnType, body, isStatic, level), LastToken);
+                return WithLoc(new FnDefineExpressionNode(functionName, parameters, returnType, body, isStatic, level, isAsync), LastToken);
             else
-                return WithLoc(new FnDefineStatementNode(functionName, parameters, returnType, body, isStatic, level), LastToken);
+                return WithLoc(new FnDefineStatementNode(functionName, parameters, returnType, body, isStatic, level, isAsync), LastToken);
         }
 
         private AstNode MatchStatement()
@@ -1759,21 +1799,25 @@ namespace HanabiLangLib.Parses
             this.parseScopes.Push(ParseScope.Enum);
             this.Expect(true, TokenType.OPEN_CURLY_BRACKET);
 
-            var members = new Dictionary<string, AstNode>();
+            var members = new List<KeyValuePair<string, AstNode>>();
+            var seenNames = new HashSet<string>();
             int count = 0;
             while (HasToken && CurrentToken.Type != TokenType.CLOSE_CURLY_BRACKET)
             {
                 Token keyToken = this.Expect(true, TokenType.IDENTIFIER);
                 string key = keyToken.Raw;
+                if (!seenNames.Add(key))
+                    throw new ParseException($"Duplicate enum member '{key}'", keyToken);
+
                 if (HasToken && CurrentToken.Type == TokenType.EQUALS)
                 {
                     this.Expect(TokenType.EQUALS);
                     AstNode value = this.Expression();
-                    members[key] = value;
+                    members.Add(new KeyValuePair<string, AstNode>(key, value));
                 }
                 else
                 {
-                    members[key] = new InterpretedIntNode(new ScriptValue(count), keyToken.Pos, keyToken.Line);
+                    members.Add(new KeyValuePair<string, AstNode>(key, new InterpretedIntNode(new ScriptValue(count), keyToken.Pos, keyToken.Line)));
                     count++;
                 }
 
@@ -2047,6 +2091,13 @@ namespace HanabiLangLib.Parses
                 {
                     return this.FnDefinition(isStatic, accessibilityLevel, false, false);
                 }
+                else if (keyword.Equals("async"))
+                {
+                    this.Expect(TokenType.KEYWORD);
+                    if (!HasToken || !CurrentToken.Raw.Equals("fn"))
+                        throw new ParseException("Expected 'fn' after 'async'", HasToken ? CurrentToken : LastToken);
+                    return this.FnDefinition(isStatic, accessibilityLevel, false, false, isAsync: true);
+                }
                 else if (keyword.Equals("class"))
                 {
                     return this.ClassDefinition(isStatic, accessibilityLevel);
@@ -2135,6 +2186,20 @@ namespace HanabiLangLib.Parses
                         else if (token.Raw.Equals("try")) result = this.TryCatchStatement();
                         else if (token.Raw.Equals("match")) result = this.MatchStatement();
                         else if (token.Raw.Equals("fn")) result = this.FnDefinition(false, AccessibilityLevel.Public, false, false);
+                        else if (token.Raw.Equals("async"))
+                        {
+                            if (this.currentTokenIndex + 1 < this.tokens.Count &&
+                                this.tokens[this.currentTokenIndex + 1].Type == TokenType.KEYWORD &&
+                                this.tokens[this.currentTokenIndex + 1].Raw == "fn")
+                            {
+                                this.Expect(TokenType.KEYWORD);
+                                result = this.FnDefinition(false, AccessibilityLevel.Public, false, false, isAsync: true);
+                            }
+                            else
+                            {
+                                return this.Expression();
+                            }
+                        }
                         else if (token.Raw.Equals("class")) result = this.ClassDefinition(false, AccessibilityLevel.Public);
                         else if (token.Raw.Equals("enum")) result = this.EnumDefinition(AccessibilityLevel.Public);
                         else if (token.Raw.Equals("for")) result = this.ForStatement();
@@ -2152,7 +2217,7 @@ namespace HanabiLangLib.Parses
                             this.currentTokenIndex++;
                             result = WithLoc(new ContinueNode(), token);
                         }
-                        else if (token.Raw.Equals("this") || token.Raw.Equals("super") || token.Raw.Equals("catch"))
+                        else if (token.Raw.Equals("this") || token.Raw.Equals("super") || token.Raw.Equals("catch") || token.Raw.Equals("await"))
                         {
                             var expression = this.Expression();
                             return expression;

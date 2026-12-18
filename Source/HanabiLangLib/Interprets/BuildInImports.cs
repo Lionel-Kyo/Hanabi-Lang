@@ -22,6 +22,12 @@ namespace HanabiLangLib.Interprets
             Classes["Json5"] = BasicTypes.Json5;
             Classes["TimeSpan"] = BasicTypes.TimeSpan;
             Classes["DateTime"] = BasicTypes.DateTime;
+            Classes["Task"] = BasicTypes.Task;
+            Classes["File"] = BasicTypes.File;
+            Classes["Path"] = BasicTypes.Path;
+            Classes["Math"] = BasicTypes.Math;
+            Classes["Thread"] = BasicTypes.Thread;
+            Classes["CsLib"] = BasicTypes.CsLib;
         }
     }
 }

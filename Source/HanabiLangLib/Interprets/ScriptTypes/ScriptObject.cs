@@ -13,7 +13,15 @@ namespace HanabiLangLib.Interprets.ScriptTypes
     public class ScriptObject : ScriptType
     {
         private ScriptScope scope;
-        internal ScriptScope Scope => scope ?? (scope = new ScriptScope(this, ClassType.Scope));
+        internal ScriptScope Scope
+        {
+            get
+            {
+                if (scope == null)
+                    System.Threading.Interlocked.CompareExchange(ref scope, new ScriptScope(this, ClassType.Scope), null);
+                return scope;
+            }
+        }
         public ScriptClass ClassType { get; private set; }
         public object BuildInObject { get; set; }
 

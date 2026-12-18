@@ -66,14 +66,14 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         internal void SetDirectValue(ScriptValue x)
         {
             if (this.IsConstant)
-                throw new SystemException($"const {this.Name} cannot be written");
+                throw new InvalidOperationException($"const {this.Name} cannot be written");
 
             if (this.DataTypes != null)
             {
                 if (!x.IsObject)
-                    throw new SystemException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
+                    throw new Exceptions.ScriptTypeMismatchException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
                 if (!this.DataTypes.Contains(x.TryObject?.ClassType))
-                    throw new SystemException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
+                    throw new Exceptions.ScriptTypeMismatchException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
             }
 
             this.Value = x;

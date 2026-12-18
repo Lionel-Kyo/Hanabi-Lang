@@ -101,18 +101,31 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public bool HasMultiArgs => Parameters.Count != 0 && Parameters[Parameters.Count - 1].IsMultiArgs;
         public bool IsStatic { get; private set; }
         public AccessibilityLevel Level { get; private set; }
+        public bool IsAsync { get; private set; }
+        internal bool HasAnyTypedParam { get; private set; }
 
-        private ScriptFn(List<FnParameter> parameters, List<AstNode> body, ScriptScope scope, BasicFns.ScriptFnType fn, bool isStatic, AccessibilityLevel level)
+        private ScriptFn(List<FnParameter> parameters, List<AstNode> body, ScriptScope scope, BasicFns.ScriptFnType fn, bool isStatic, AccessibilityLevel level, bool isAsync = false)
         {
             this.Parameters = parameters;
-            //this.ArgsMap = new Dictionary<string, int>();
             this.Body = body;
             this.Scope = scope;
             this.BuildInFn = fn;
             this.IsStatic = isStatic;
             this.Level = level;
-            // Number of arguments with no default value
-            this.MinArgs = this.Parameters.Count(x => x.DefaultValue == null);
+            this.IsAsync = isAsync;
+
+            int minArgs = 0;
+            bool hasTyped = false;
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                if (parameters[i].DefaultValue == null)
+                    minArgs++;
+                if (parameters[i].DataTypesArray != null)
+                    hasTyped = true;
+            }
+            this.MinArgs = minArgs;
+            this.HasAnyTypedParam = hasTyped;
+
             if (parameters.Count > 1)
             {
                 for (int i = 0; i < parameters.Count - 1; i++)
@@ -126,12 +139,19 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             }
         }
 
-        internal ScriptFn(List<FnParameter> parameters, ScriptScope scope, BasicFns.ScriptFnType fn, bool isStatic, AccessibilityLevel level) :
-            this(parameters, null, scope, fn, isStatic, level)
+        public bool CanAcceptArgCount(int argCount)
+        {
+            if (HasMultiArgs)
+                return argCount >= MinArgs;
+            return argCount >= MinArgs && argCount <= Parameters.Count;
+        }
+
+        internal ScriptFn(List<FnParameter> parameters, ScriptScope scope, BasicFns.ScriptFnType fn, bool isStatic, AccessibilityLevel level, bool isAsync = false) :
+            this(parameters, null, scope, fn, isStatic, level, isAsync)
         { }
 
-        internal ScriptFn(List<FnParameter> parameters, List<AstNode> body, ScriptScope scope, bool isStatic, AccessibilityLevel level) :
-            this(parameters, body, scope, null, isStatic, level)
+        internal ScriptFn(List<FnParameter> parameters, List<AstNode> body, ScriptScope scope, bool isStatic, AccessibilityLevel level, bool isAsync = false) :
+            this(parameters, body, scope, null, isStatic, level, isAsync)
         { }
 
     }
@@ -254,6 +274,142 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             return resultArgs;
         }
 
+        public bool CanCall(int argCount)
+        {
+            for (int i = 0; i < Fns.Count; i++)
+            {
+                if (Fns[i].CanAcceptArgCount(argCount))
+                    return true;
+            }
+            return false;
+        }
+
+        public ScriptFn FindBestForUpTo(int maxArgs, out int chosenArgCount)
+        {
+            for (int count = maxArgs; count >= 0; count--)
+            {
+                for (int i = 0; i < Fns.Count; i++)
+                {
+                    var fn = Fns[i];
+                    if (!fn.HasMultiArgs && count >= fn.MinArgs && count <= fn.Parameters.Count)
+                    {
+                        chosenArgCount = count;
+                        return fn;
+                    }
+                }
+                for (int i = 0; i < Fns.Count; i++)
+                {
+                    var fn = Fns[i];
+                    if (fn.HasMultiArgs && count >= fn.MinArgs)
+                    {
+                        chosenArgCount = count;
+                        return fn;
+                    }
+                }
+            }
+            throw new NotImplementedException($"Match function call for {this.Name} does not exist (expected 0..{maxArgs} arguments)");
+        }
+
+        public ScriptValue CallDirect(ScriptFn fn)
+        {
+            if (!fn.IsBuildIn && !fn.HasAnyTypedParam && !fn.HasMultiArgs && fn.Parameters.Count == 0)
+            {
+                var fnScope = new ScriptScope(fn, fn.Scope, 0);
+                if (fn.IsAsync)
+                    return new ScriptValue(BasicTypes.Task.Create(System.Threading.Tasks.Task.Run(() => ExecuteBody(fn, fnScope))));
+                return ExecuteBody(fn, fnScope);
+            }
+            return CallFastSingle(fn, new List<ScriptValue>(fn.Parameters.Count));
+        }
+
+        public ScriptValue CallDirect(ScriptFn fn, ScriptValue arg0)
+        {
+            if (arg0.IsUnzipable)
+                return Call((ScriptObject)null, arg0);
+            if (!fn.IsBuildIn && !fn.HasAnyTypedParam && !fn.HasMultiArgs && fn.Parameters.Count == 1)
+            {
+                var fnScope = new ScriptScope(fn, fn.Scope, 1);
+                string p0 = fn.Parameters[0].Name;
+                fnScope.Variables[p0] = new ScriptVariable(p0, null, arg0, false, false, AccessibilityLevel.Private);
+                if (fn.IsAsync)
+                    return new ScriptValue(BasicTypes.Task.Create(System.Threading.Tasks.Task.Run(() => ExecuteBody(fn, fnScope))));
+                return ExecuteBody(fn, fnScope);
+            }
+            if (fn.HasMultiArgs)
+                return Call((ScriptObject)null, arg0);
+            var list = new List<ScriptValue>(fn.Parameters.Count) { arg0 };
+            return CallFastSingle(fn, list);
+        }
+
+        public ScriptValue CallDirect(ScriptFn fn, ScriptValue arg0, ScriptValue arg1)
+        {
+            if (arg0.IsUnzipable || arg1.IsUnzipable)
+                return Call((ScriptObject)null, arg0, arg1);
+            if (!fn.IsBuildIn && !fn.HasAnyTypedParam && !fn.HasMultiArgs && fn.Parameters.Count == 2)
+            {
+                var fnScope = new ScriptScope(fn, fn.Scope, 2);
+                string p0 = fn.Parameters[0].Name;
+                string p1 = fn.Parameters[1].Name;
+                fnScope.Variables[p0] = new ScriptVariable(p0, null, arg0, false, false, AccessibilityLevel.Private);
+                fnScope.Variables[p1] = new ScriptVariable(p1, null, arg1, false, false, AccessibilityLevel.Private);
+                if (fn.IsAsync)
+                    return new ScriptValue(BasicTypes.Task.Create(System.Threading.Tasks.Task.Run(() => ExecuteBody(fn, fnScope))));
+                return ExecuteBody(fn, fnScope);
+            }
+            if (fn.HasMultiArgs)
+                return Call((ScriptObject)null, arg0, arg1);
+            var list = new List<ScriptValue>(fn.Parameters.Count) { arg0, arg1 };
+            return CallFastSingle(fn, list);
+        }
+
+        public ScriptValue CallFlexible(ScriptValue arg0)
+        {
+            var fn = FindBestForUpTo(1, out int arity);
+            return arity == 1 ? CallDirect(fn, arg0) : CallDirect(fn);
+        }
+
+        public ScriptValue CallFlexible(ScriptValue arg0, ScriptValue arg1)
+        {
+            var fn = FindBestForUpTo(2, out int arity);
+            if (arity == 2) return CallDirect(fn, arg0, arg1);
+            if (arity == 1) return CallDirect(fn, arg0);
+            return CallDirect(fn);
+        }
+
+        public ScriptValue CallFast(ScriptObject _this = null)
+        {
+            if (this.Fns.Count == 1 && !this.Fns[0].HasMultiArgs)
+            {
+                if (_this == null)
+                    return CallDirect(this.Fns[0]);
+                return CallDirect(this.Fns[0], new ScriptValue(_this));
+            }
+            return Call(_this);
+        }
+
+        public ScriptValue CallFast(ScriptObject _this, ScriptValue arg0)
+        {
+            if (this.Fns.Count == 1 && !this.Fns[0].HasMultiArgs)
+            {
+                if (_this == null)
+                    return CallDirect(this.Fns[0], arg0);
+                return CallDirect(this.Fns[0], new ScriptValue(_this), arg0);
+            }
+            return Call(_this, arg0);
+        }
+
+        public ScriptValue CallFast(ScriptObject _this, ScriptValue arg0, ScriptValue arg1)
+        {
+            if (this.Fns.Count == 1 && !this.Fns[0].HasMultiArgs)
+            {
+                if (_this == null)
+                {
+                    return CallDirect(this.Fns[0], arg0, arg1);
+                }
+            }
+            return Call(_this, arg0, arg1);
+        }
+
         private ScriptValue CallFastSingle(ScriptFn fn, List<ScriptValue> evalArgs)
         {
             int paramCount = fn.Parameters.Count;
@@ -287,6 +443,8 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 string paramName = fn.Parameters[i].Name;
                 fnScope.Variables[paramName] = new ScriptVariable(paramName, null, evalArgs[i], false, false, AccessibilityLevel.Private);
             }
+            if (fn.IsAsync)
+                return new ScriptValue(BasicTypes.Task.Create(System.Threading.Tasks.Task.Run(() => ExecuteBody(fn, fnScope))));
             return ExecuteBody(fn, fnScope);
         }
 
@@ -294,8 +452,33 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         {
             if (this.Fns.Count == 1 && (keyArgs == null || keyArgs.Count == 0) && !this.Fns[0].HasMultiArgs)
             {
+                var fn = this.Fns[0];
+                int argCount = args != null ? args.Count : 0;
+                if (_this == null && !fn.IsBuildIn && !fn.HasAnyTypedParam)
+                {
+                    if (argCount == 0 && fn.Parameters.Count == 0)
+                        return CallDirect(fn);
+                    if (argCount == 1 && fn.Parameters.Count == 1)
+                    {
+                        var v0 = Interpreter.InterpretExpression(scope, args[0]).Ref;
+                        if (!v0.IsUnzipable)
+                            return CallDirect(fn, v0);
+                        return CallFastSingle(fn, new List<ScriptValue>(v0.TryUnzipable));
+                    }
+                    if (argCount == 2 && fn.Parameters.Count == 2)
+                    {
+                        var v0 = Interpreter.InterpretExpression(scope, args[0]).Ref;
+                        var v1 = Interpreter.InterpretExpression(scope, args[1]).Ref;
+                        if (!v0.IsUnzipable && !v1.IsUnzipable)
+                            return CallDirect(fn, v0, v1);
+                        var evalList = new List<ScriptValue>(4);
+                        if (v0.IsUnzipable) evalList.AddRange(v0.TryUnzipable); else evalList.Add(v0);
+                        if (v1.IsUnzipable) evalList.AddRange(v1.TryUnzipable); else evalList.Add(v1);
+                        return CallFastSingle(fn, evalList);
+                    }
+                }
                 var evalArgs = InterpretPositionalArgs(scope, _this, args);
-                return CallFastSingle(this.Fns[0], evalArgs);
+                return CallFastSingle(fn, evalArgs);
             }
             var info = FindCallableInfo(scope, _this, args, keyArgs);
             return Call(info);
@@ -542,6 +725,8 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 fnScope.Variables[args[i].Name] = args[i];
             }
 
+            if (fn.IsAsync)
+                return new ScriptValue(BasicTypes.Task.Create(System.Threading.Tasks.Task.Run(() => ExecuteBody(fn, fnScope))));
             return ExecuteBody(fn, fnScope);
         }
 

@@ -25,6 +25,8 @@ namespace HanabiLangLib.Interprets
         public static IEnumerable<string> Arguments { get; set; }
         [ThreadStatic]
         private static int suppressInterpretExceptionDepth;
+        [ThreadStatic]
+        internal static string CurrentScriptPath;
 
         public Interpreter RegisterFunction(string name, BasicFns.ScriptFnType fn, params string[] paramNames)
         {
@@ -87,6 +89,7 @@ namespace HanabiLangLib.Interprets
                 this.CurrentScope.Variables.Add("slice", new ScriptVariable(BasicTypes.Slice.Name, BasicTypes.Slice));
                 this.CurrentScope.Variables.Add("List", new ScriptVariable(BasicTypes.List.Name, BasicTypes.List));
                 this.CurrentScope.Variables.Add("Dict", new ScriptVariable(BasicTypes.Dict.Name, BasicTypes.Dict));
+                this.CurrentScope.Variables.Add("Task", new ScriptVariable(BasicTypes.Task.Name, BasicTypes.Task));
                 //this.CurrentScope.Variables.Add("Iterable", new ScriptVariable(BasicTypes.Iterable.Name, BasicTypes.Iterable));
                 this.CurrentScope.Variables.Add("Exception", new ScriptVariable(BasicTypes.Exception.Name, BasicTypes.Exception));
                 this.CurrentScope.Variables.Add("ArgumentException", new ScriptVariable(BasicTypes.ArgumentException.Name, BasicTypes.ArgumentException));
@@ -100,6 +103,8 @@ namespace HanabiLangLib.Interprets
                 this.CurrentScope.Variables.Add("NullReferenceException", new ScriptVariable(BasicTypes.NullReferenceException.Name, BasicTypes.NullReferenceException));
                 this.CurrentScope.Variables.Add("TypeException", new ScriptVariable(BasicTypes.TypeException.Name, BasicTypes.TypeException));
                 this.CurrentScope.Variables.Add("RuntimeException", new ScriptVariable(BasicTypes.RuntimeException.Name, BasicTypes.RuntimeException));
+                this.CurrentScope.Variables.Add("IOException", new ScriptVariable(BasicTypes.IOException.Name, BasicTypes.IOException));
+                this.CurrentScope.Variables.Add("FileNotFoundException", new ScriptVariable(BasicTypes.FileNotFoundException.Name, BasicTypes.FileNotFoundException));
                 //this.CurrentScope.Variables.Add("FnEvent", new ScriptVariable(BasicTypes.FnEvent.Name, BasicTypes.FnEvent));
                 //this.CurrentScope.Variables.Add("Json", new ScriptVariable(BasicTypes.Json.Name, BasicTypes.Json));
                 BasicFns.AddBasicFunctions(this.CurrentScope);
@@ -112,6 +117,9 @@ namespace HanabiLangLib.Interprets
 
         public void Interpret(bool isThrowException, bool isPrintExpression)
         {
+            string previousScriptPath = CurrentScriptPath;
+            if (!string.IsNullOrEmpty(this.Path))
+                CurrentScriptPath = this.Path;
             try
             {
                 if (this.PredefinedScope != null)
@@ -138,6 +146,10 @@ namespace HanabiLangLib.Interprets
                     Console.Error.WriteLine(ExceptionToString(ex));
                     Environment.ExitCode = ex.HResult != 0 ? ex.HResult : 1;
                 }
+            }
+            finally
+            {
+                CurrentScriptPath = previousScriptPath;
             }
         }
 
@@ -172,257 +184,116 @@ namespace HanabiLangLib.Interprets
             return result.ToString().TrimEnd();
         }
 
-        /// <returns>Type/Assembly/null</returns>
-        private static object LoadTypeWithAssebly(bool isFromAssemblyName, string text)
+        public static Interpreter ExecuteFile(string path, bool isThrowException = false, bool isMain = true)
         {
-            //bool isFromAssemblyName = !System.IO.Path.IsPathRooted(text);
-            string directory = System.IO.Path.GetDirectoryName(isFromAssemblyName ? typeof(System.Random).Assembly.Location : text);
-            string typeName = isFromAssemblyName ? text : System.IO.Path.GetFileNameWithoutExtension(text);
+            if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
+                throw new System.IO.FileNotFoundException($"Script file not found: {path}");
 
-            string[] dlls = System.IO.Directory.GetFiles(directory, "*.dll", System.IO.SearchOption.TopDirectoryOnly);
-            string[] splitedTypeName = typeName.Split('.');
-            for (int i = 0; i < splitedTypeName.Length; i++)
+            string fullPath = System.IO.Path.GetFullPath(path).Replace("\\", "/");
+            DateTime lastWriteTimeUtc = System.IO.File.GetLastWriteTimeUtc(fullPath);
+
+            string code = System.IO.File.ReadAllText(fullPath);
+            var tokens = new NewLexer(code).Tokenize();
+            var parser = new Parser(tokens);
+            var ast = parser.Parse();
+
+            var interpreter = new Interpreter(ast: ast, existedScope: null, predefinedScope: null, path: fullPath, isMain: isMain);
+            ImportedItems.Files[fullPath] = Tuple.Create(lastWriteTimeUtc, interpreter);
+            interpreter.Interpret(isThrowException, false);
+            return interpreter;
+        }
+
+        private static void BindImportedMembers(ScriptScope targetScope, ScriptScope sourceScope, string defaultName, ScriptClass moduleClass, ImportNode realNode)
+        {
+            if (realNode.Imports == null)
             {
-                string tempDllName = System.IO.Path.Combine(directory, string.Join(".", splitedTypeName.Take(splitedTypeName.Length - i)) + ".dll");
-                int index = Array.FindIndex(dlls, f => f.EndsWith(tempDllName));
-                if (index >= 0)
+                string name = string.IsNullOrEmpty(realNode.AsName) ? defaultName : realNode.AsName;
+                targetScope.SetVariable(name, new ScriptVariable(name, moduleClass));
+            }
+            else if (realNode.Imports.Count <= 0)
+            {
+                foreach (var kv in sourceScope.Variables)
                 {
-                    try
-                    {
-                        Assembly assembly = Assembly.LoadFrom(dlls[index]);
-                        string[] splitedManifestModuleName = assembly.ManifestModule.Name.Split('.');
-                        string assemblyName = string.Join(".", splitedManifestModuleName.Take(splitedManifestModuleName.Length - 1));
-                        return ((object)assembly.GetType(typeName)) ?? assembly;
-                    }
-                    catch { }
+                    if (kv.Value.Level != AccessibilityLevel.Public)
+                        continue;
+                    targetScope.SetVariable(kv.Key, kv.Value);
                 }
             }
-            return null;
+            else
+            {
+                foreach (var item in realNode.Imports)
+                {
+                    string toBeImportName = item.Item1;
+                    string importedName = item.Item2 ?? item.Item1;
+                    if (targetScope.TryGetValue(importedName, out _))
+                        throw new InvalidOperationException($"Import failed, {importedName} exists");
+
+                    if (sourceScope.TryGetValue(toBeImportName, out ScriptVariable scriptType))
+                    {
+                        if (scriptType.Level != AccessibilityLevel.Public)
+                            throw new InvalidOperationException($"Import failed, {toBeImportName} is not public");
+                        targetScope.SetVariable(importedName, scriptType);
+                    }
+                    else
+                    {
+                        throw new KeyNotFoundException($"{toBeImportName} is not defined in {realNode.Path}");
+                    }
+                }
+            }
         }
 
         public static void ImportFile(ScriptScope interpretScope, AstNode node)
         {
             var realNode = (ImportNode)node;
 
-            List<string> fullPaths = new List<string>();
-            if (!string.IsNullOrEmpty(interpretScope?.ParentInterpreter?.Path))
-                fullPaths.Add(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(interpretScope.ParentInterpreter.Path), realNode.Path));
-            fullPaths.Add(realNode.Path);
-            fullPaths = fullPaths.Select(x => System.IO.Path.GetFullPath(x).Replace("\\", "/")).ToList();
-
-            int fullPathIndex = fullPaths.FindIndex(x => System.IO.File.Exists(x));
-
-            object loadReferenceResult = fullPathIndex >= 0 ? LoadTypeWithAssebly(false, fullPaths[fullPathIndex]) : Type.GetType(realNode.Path) ?? LoadTypeWithAssebly(true, realNode.Path);
-            ScriptClass scriptClass = null;
-            if (loadReferenceResult != null)
+            if (BuildInImports.Classes.TryGetValue(realNode.Path, out var buildInClassImport))
             {
-                if (loadReferenceResult is Type)
-                {
-                    Type csType = (Type)loadReferenceResult;
-
-                    if (!ImportedItems.Types.TryGetValue(csType, out scriptClass))
-                    {
-                        scriptClass = BuildInClasses.CSharpClassToScriptClass(csType, csType.Name);
-                        ImportedItems.Types[csType] = scriptClass;
-                    }
-                }
-                else if (loadReferenceResult is Assembly)
-                {
-                    Assembly csAssembly = (Assembly)loadReferenceResult;
-                    string[] splitedManifestModuleName = csAssembly.ManifestModule.Name.Split('.');
-
-                    if (!ImportedItems.Assemblies.TryGetValue(csAssembly, out scriptClass))
-                    {
-                        scriptClass = new ScriptClass(splitedManifestModuleName[splitedManifestModuleName.Length - 2], null, null, null, true, AccessibilityLevel.Public);
-                        Type[] csTypes = csAssembly.DefinedTypes.Where(t => t.Attributes.HasFlag(TypeAttributes.Public)).ToArray();
-                        foreach (Type csType in csTypes)
-                        {
-                            try
-                            {
-                                if (!ImportedItems.Types.TryGetValue(csType, out ScriptClass subScriptClass))
-                                {
-                                    subScriptClass = BuildInClasses.CSharpClassToScriptClass(csType, csType.Name);
-                                    ImportedItems.Types[csType] = subScriptClass;
-                                }
-                                scriptClass.Scope.Variables[subScriptClass.Name] = new ScriptVariable(subScriptClass.Name, subScriptClass);
-                            }
-                            catch { continue; }
-                        }
-                        ImportedItems.Assemblies[csAssembly] = scriptClass;
-                    }
-                }
-
-                if (scriptClass == null)
-                    throw new SystemException($"Fail to load {realNode.Path}");
-
-                ScriptScope scriptScope = scriptClass.Scope;
-                string className = realNode.AsName ?? scriptClass.Name;
-
-                // Import as variable
-                if (realNode.Imports == null)
-                {
-                    if (string.IsNullOrEmpty(realNode.AsName))
-                        interpretScope.Variables[className] = new ScriptVariable(className, scriptClass);
-                    else
-                        interpretScope.Variables[realNode.AsName] = new ScriptVariable(realNode.AsName, scriptClass);
-                }
-                // Import all
-                else if (realNode.Imports.Count <= 0)
-                {
-                    foreach (var kv in scriptScope.Variables)
-                    {
-                        if (kv.Value.Level != AccessibilityLevel.Public)
-                            continue;
-                        interpretScope.Variables[kv.Key] = kv.Value;
-                    }
-                }
-                // Import some
-                else
-                {
-                    foreach (var item in realNode.Imports)
-                    {
-                        string toBeImportName = item.Item1;
-                        string importedName = item.Item2 ?? item.Item1;
-                        if (interpretScope.TryGetValue(importedName, out _))
-                            throw new SystemException($"Import failed, {importedName} exists");
-
-                        if (scriptScope.TryGetValue(toBeImportName, out ScriptVariable scriptType))
-                        {
-                            if (scriptType.Level != AccessibilityLevel.Public)
-                                throw new SystemException($"Import failed, {toBeImportName} is not public");
-                            interpretScope.Variables[importedName] = (ScriptVariable)scriptType;
-                        }
-                        else
-                        {
-                            throw new SystemException($"{toBeImportName} is not defined in {realNode.Path}");
-                        }
-                    }
-                }
+                BindImportedMembers(interpretScope, buildInClassImport.Scope, buildInClassImport.Name, buildInClassImport, realNode);
                 return;
             }
 
-            else if (fullPathIndex >= 0)
+            string fullPath = null;
+            string parentPath = interpretScope?.ParentInterpreter?.Path;
+            if (!string.IsNullOrEmpty(parentPath))
             {
-                string fullPath = fullPaths[fullPathIndex];
-                string fileNameWithoutExtension = System.IO.Path.GetFileNameWithoutExtension(fullPath);
-                string extension = System.IO.Path.GetExtension(realNode.Path).ToLower();
+                string candidate = System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(parentPath), realNode.Path)).Replace("\\", "/");
+                if (System.IO.File.Exists(candidate))
+                    fullPath = candidate;
+            }
+            if (fullPath == null)
+            {
+                string candidate = System.IO.Path.GetFullPath(realNode.Path).Replace("\\", "/");
+                if (System.IO.File.Exists(candidate))
+                    fullPath = candidate;
+            }
 
+            if (fullPath != null)
+            {
+                string fileNameWithoutExtension = System.IO.Path.GetFileNameWithoutExtension(fullPath);
                 DateTime lastWriteTimeUtc = System.IO.File.GetLastWriteTimeUtc(fullPath);
-                Interpreter newInterpreter = null;
+
                 if (!ImportedItems.Files.TryGetValue(fullPath, out Tuple<DateTime, Interpreter> scriptInfo) || lastWriteTimeUtc != scriptInfo.Item1)
                 {
                     string code = System.IO.File.ReadAllText(fullPath);
                     var tokens = new NewLexer(code).Tokenize();
                     var parser = new Parser(tokens);
                     var ast = parser.Parse();
-                    //Interpreter interpreter = new Interpreter(ast, fullPath, false, this.Arguments);
-                    newInterpreter = new Interpreter(ast, null, interpretScope?.ParentInterpreter?.PredefinedScope, fullPath, false);
+                    var newInterpreter = new Interpreter(ast, null, interpretScope?.ParentInterpreter?.PredefinedScope, fullPath, false);
                     newInterpreter.Interpret(true, false);
-                    ImportedItems.Files[fullPath] = Tuple.Create(lastWriteTimeUtc, newInterpreter);
-                }
-                else
-                {
-                    newInterpreter = scriptInfo.Item2;
+                    scriptInfo = Tuple.Create(lastWriteTimeUtc, newInterpreter);
+                    ImportedItems.Files[fullPath] = scriptInfo;
                 }
 
-                // Import as variable
-                if (realNode.Imports == null)
-                {
-                    if (string.IsNullOrEmpty(realNode.AsName))
-                        interpretScope.Variables[fileNameWithoutExtension] = new ScriptVariable(
-                            fileNameWithoutExtension,
-                            new ScriptClass(fileNameWithoutExtension, newInterpreter.ast.Nodes,
-                                newInterpreter.CurrentScope, null, true, AccessibilityLevel.Public, true)
-                        );
-                    else
-                        interpretScope.Variables[realNode.AsName] = new ScriptVariable(
-                            realNode.AsName,
-                            new ScriptClass(realNode.AsName, newInterpreter.ast.Nodes,
-                                newInterpreter.CurrentScope, null, true, AccessibilityLevel.Public, true)
-                        );
-                }
-                // Import all
-                else if (realNode.Imports.Count <= 0)
-                {
-                    foreach (var kv in newInterpreter.CurrentScope.Variables)
-                    {
-                        if (kv.Value.Level != AccessibilityLevel.Public)
-                            continue;
-                        interpretScope.Variables[kv.Key] = kv.Value;
-                    }
-                }
-                // Import some
-                else
-                {
-                    foreach (var item in realNode.Imports)
-                    {
-                        string toBeImportName = item.Item1;
-                        string importedName = item.Item2 ?? item.Item1;
-                        if (interpretScope.TryGetValue(importedName, out _))
-                            throw new SystemException($"Import failed, {importedName} exists");
+                Interpreter cachedInterpreter = scriptInfo.Item2;
+                string moduleName = string.IsNullOrEmpty(realNode.AsName) ? fileNameWithoutExtension : realNode.AsName;
+                var moduleClass = new ScriptClass(moduleName, cachedInterpreter.ast.Nodes,
+                    cachedInterpreter.CurrentScope, null, true, AccessibilityLevel.Public, true);
 
-                        if (newInterpreter.CurrentScope.TryGetValue(toBeImportName, out ScriptVariable scriptType))
-                        {
-                            if (scriptType.Level != AccessibilityLevel.Public)
-                                throw new SystemException($"Import failed, {toBeImportName} is not public");
-                            interpretScope.Variables[importedName] = (ScriptVariable)scriptType;
-                        }
-                        else
-                        {
-                            throw new SystemException($"{toBeImportName} is not defined in {realNode.Path}");
-                        }
-                    }
-                }
+                BindImportedMembers(interpretScope, cachedInterpreter.CurrentScope, fileNameWithoutExtension, moduleClass, realNode);
+                return;
             }
 
-            else if (BuildInImports.Classes.TryGetValue(realNode.Path, out var buildInClassImport))
-            {
-                // Import as variable
-                if (realNode.Imports == null)
-                {
-                    if (string.IsNullOrEmpty(realNode.AsName))
-                        interpretScope.Variables[buildInClassImport.Name] = new ScriptVariable(buildInClassImport.Name, buildInClassImport);
-                    else
-                        interpretScope.Variables[realNode.AsName] = new ScriptVariable(realNode.AsName, buildInClassImport);
-                }
-                // Import all
-                else if (realNode.Imports.Count <= 0)
-                {
-                    foreach (var kv in buildInClassImport.Scope.Variables)
-                    {
-                        if (kv.Value.Level != AccessibilityLevel.Public)
-                            continue;
-                        interpretScope.Variables[kv.Key] = kv.Value;
-                    }
-                }
-                // Import some
-                else
-                {
-                    foreach (var item in realNode.Imports)
-                    {
-                        string toBeImportName = item.Item1;
-                        string importedName = item.Item2 ?? item.Item1;
-                        if (interpretScope.TryGetValue(importedName, out _))
-                            throw new SystemException($"Import failed, {item.Item1} exists");
-
-                        if (buildInClassImport.Scope.TryGetValue(toBeImportName, out ScriptVariable scriptType))
-                        {
-                            if (scriptType.Level != AccessibilityLevel.Public)
-                                throw new SystemException($"Import failed, {toBeImportName} is not public");
-                            interpretScope.Variables[importedName] = (ScriptVariable)scriptType;
-                        }
-                        else
-                        {
-                            throw new SystemException($"{toBeImportName} is not defined in {realNode.Path}");
-                        }
-                    }
-                }
-            }
-
-            else
-            {
-                throw new SystemException($"{realNode.Path} is not a valid import.");
-            }
+            throw new System.IO.FileNotFoundException($"{realNode.Path} is not a valid import.");
         }
 
         private static bool TryGetValueAllScope(ScriptScope interpretScope, string name, out ScriptVariable result)
@@ -456,13 +327,13 @@ namespace HanabiLangLib.Interprets
                 }
 
                 if (accessLevel < variable.Level)
-                    throw new SystemException($"Cannot access {variable.Level} {variable.Name}");
+                    throw new InvalidOperationException($"Cannot access {variable.Level} {variable.Name}");
 
                 return variable.GetValueReference(isStaticAccess ? null : (ScriptObject)left.Value, accessLevel);
             }
             else
             {
-                throw new SystemException($"{left} does not contains {node.Name}");
+                throw new KeyNotFoundException($"{left} does not contains {node.Name}");
             }
         }
 
@@ -472,12 +343,12 @@ namespace HanabiLangLib.Interprets
             {
                 ScriptObject _object = null;
                 if (!TryGetValueAllScope(interpretScope, "this", out ScriptVariable scriptVariable) || (_object = scriptVariable.Value.TryObject) == null)
-                    throw new SystemException($"Unexpected super access");
+                    throw new InvalidOperationException($"Unexpected super access");
 
                 ScriptClass _superClass = FindSuperClassFromScope(interpretScope);
 
                 if (_superClass == null)
-                    throw new SystemException("Unexpected super access");
+                    throw new InvalidOperationException("Unexpected super access");
 
                 _superClass = new ScriptBoundSuperClass(_superClass, _object);
 
@@ -490,7 +361,7 @@ namespace HanabiLangLib.Interprets
                 return ScriptVariable.GetValueReference(null, AccessibilityLevel.Public);
             }
 
-            throw new SystemException($"{node.Name} is not defined");
+            throw new KeyNotFoundException($"{node.Name} is not defined");
         }
 
         internal static void VariableDefinition(VariableDefinitionNode node, ScriptScope scope, ScriptScope InterpretExpressionScope = null)
@@ -578,7 +449,7 @@ namespace HanabiLangLib.Interprets
             if (isMultiDefine && setValue != null && setValues == null)
             {
                 if (!ScriptIterable.TryGetIterable(setValue.TryObject, out var _setValues))
-                    throw new SystemException($"{setValue} is not iterable");
+                    throw new Exceptions.ScriptTypeMismatchException($"{setValue} is not iterable");
 
                 if (_setValues is List<ScriptValue>)
                     setValues = (List<ScriptValue>)_setValues;
@@ -603,7 +474,7 @@ namespace HanabiLangLib.Interprets
                 if (scope.Variables.TryGetValue(node.Names[i], out ScriptVariable existedVariable))
                 {
                     if (existedVariable.IsConstant)
-                        throw new SystemException($"Cannot reassigned constant variable {node.Names}");
+                        throw new InvalidOperationException($"Cannot reassigned constant variable {node.Names}");
                 }
 
                 if (setValue != null)
@@ -611,10 +482,10 @@ namespace HanabiLangLib.Interprets
                     if (dataTypes != null)
                     {
                         if (!setValue.IsObject)
-                            throw new SystemException($"Variable ({node.Names}) cannot be assigned with {setValue}");
+                            throw new Exceptions.ScriptTypeMismatchException($"Variable ({node.Names}) cannot be assigned with {setValue}");
 
                         if (!dataTypes.Value.Contains(setValue.TryObject?.ClassType))
-                            throw new SystemException($"Variable ({node.Names}) cannot be assigned with {setValue}");
+                            throw new Exceptions.ScriptTypeMismatchException($"Variable ({node.Names}) cannot be assigned with {setValue}");
                     }
 
                     var variable = new ScriptVariable(node.Names[i], dataTypes?.Value, isMultiDefine ? setValues[i] : setValue, node.IsConstant, node.IsStatic, node.Level);
@@ -641,7 +512,7 @@ namespace HanabiLangLib.Interprets
                         {
                             var fn = InterpretExpression(InterpretExpressionScope, node.GetFn).Ref;
                             if (!fn.IsFunction)
-                                throw new SystemException("Getter must be a function");
+                                throw new Exceptions.ScriptTypeMismatchException("Getter must be a function");
                             getFns = (ScriptFns)fn.Value;
                         }
                     }
@@ -661,7 +532,7 @@ namespace HanabiLangLib.Interprets
                         {
                             var fn = InterpretExpression(InterpretExpressionScope, node.SetFn).Ref;
                             if (!fn.IsFunction)
-                                throw new SystemException("Setter must be a function");
+                                throw new Exceptions.ScriptTypeMismatchException("Setter must be a function");
                             setFns = (ScriptFns)fn.Value;
                         }
                     }
@@ -738,7 +609,7 @@ namespace HanabiLangLib.Interprets
                                     var returnValue = assignValues.ToList();
                                     returnValue.Add(toAssign.Ref);
                                     return new ScriptValue(returnValue);
-                                }, ___ => throw new SystemException("Multiple assigned value cannot be written"));
+                                }, ___ => throw new InvalidOperationException("Multiple assigned value cannot be written"));
                             }
                             else
                             {
@@ -751,7 +622,7 @@ namespace HanabiLangLib.Interprets
                                     var returnValue = assignValues.ToList();
                                     returnValue.Add(toAssign.Ref);
                                     return new ScriptValue(returnValue);
-                                }, ___ => throw new SystemException("Multiple assigned value cannot be written"));
+                                }, ___ => throw new InvalidOperationException("Multiple assigned value cannot be written"));
                             }
                             assignVarCount = node.References.Count - 1;
                         }
@@ -769,7 +640,7 @@ namespace HanabiLangLib.Interprets
                                 var returnValue = assignValues.ToList();
                                 returnValue.Add(toAssign.Ref);
                                 return new ScriptValue(returnValue);
-                            }, ___ => throw new SystemException("Multiple assigned value cannot be written"));
+                            }, ___ => throw new InvalidOperationException("Multiple assigned value cannot be written"));
                         }
                     }
                     else
@@ -785,7 +656,7 @@ namespace HanabiLangLib.Interprets
                         {
                             var returnValue = new List<ScriptValue>() { assignValue, toAssign.Ref };
                             return new ScriptValue(returnValue);
-                        }, ___ => throw new SystemException("Multiple assigned value cannot be written"));
+                        }, ___ => throw new InvalidOperationException("Multiple assigned value cannot be written"));
                     }
                 }
                 else
@@ -803,7 +674,7 @@ namespace HanabiLangLib.Interprets
                             var returnValue = assignValues.ToList();
                             returnValue.Add(toAssign.Ref);
                             return new ScriptValue(returnValue);
-                        }, ___ => throw new SystemException("Multiple assigned value cannot be written"));
+                        }, ___ => throw new InvalidOperationException("Multiple assigned value cannot be written"));
                     }
                     else
                     {
@@ -814,7 +685,7 @@ namespace HanabiLangLib.Interprets
                         {
                             var returnValue = new List<ScriptValue>() { assignValue, toAssign.Ref };
                             return new ScriptValue(returnValue);
-                        }, ___ => throw new SystemException("Multiple assigned value cannot be written"));
+                        }, ___ => throw new InvalidOperationException("Multiple assigned value cannot be written"));
                     }
                     assignVarCount = node.References.Count - 1;
                 }
@@ -823,7 +694,7 @@ namespace HanabiLangLib.Interprets
             if (isMultiAssign && assignValues == null)
             {
                 if (!ScriptIterable.TryGetIterable(assignValue.TryObject, out var _assignValues))
-                    throw new SystemException($"{assignValue} is not iterable");
+                    throw new Exceptions.ScriptTypeMismatchException($"{assignValue} is not iterable");
 
                 if (_assignValues is List<ScriptValue>)
                     assignValues = (List<ScriptValue>)_assignValues;
@@ -831,7 +702,7 @@ namespace HanabiLangLib.Interprets
                     assignValues = _assignValues.ToList();
 
                 if (assignValues.Count != node.References.Count)
-                    throw new SystemException($"Expect {node.References.Count} variables to assign, found {assignValues.Count} value(s)");
+                    throw new ArgumentException($"Expect {node.References.Count} variables to assign, found {assignValues.Count} value(s)");
             }
 
             for (int i = 0; i < assignVarCount; i++)
@@ -860,7 +731,7 @@ namespace HanabiLangLib.Interprets
                     var _superClass = (ScriptBoundSuperClass)scriptValue.Value;
                     ScriptFns _superFns = null;
                     if (!_superClass.TryGetValue(ScriptClass.OBJECT_INITIALZATION, out ScriptVariable superFns) || (_superFns = superFns.Value.TryFunction) == null)
-                        throw new SystemException($"Unexpected super access");
+                        throw new InvalidOperationException($"Unexpected super access");
 
                     return new ValueReference(_superFns.CallFromAst(interpretScope, _superClass.BoundObject, realNode.Args, realNode.KeyArgs));
                 }
@@ -873,7 +744,7 @@ namespace HanabiLangLib.Interprets
                 return new ValueReference(scriptValue);
             }
 
-            throw new SystemException($"{realNode.Reference.NodeName} is not a class or a function");
+            throw new Exceptions.ScriptTypeMismatchException($"{realNode.Reference.NodeName} is not a class or a function");
         }
 
         internal static ScriptValue EvaluateReturn(ScriptScope scope, ReturnNode returnNode)
@@ -1119,10 +990,10 @@ namespace HanabiLangLib.Interprets
                         var compareResult = InterpretExpression(scope, realNode.Condition).Ref;
                         var compareResultObj = compareResult.TryObject;
                         if (compareResultObj == null)
-                            throw new SystemException($"Cannot compare {compareResult}");
+                            throw new Exceptions.ScriptTypeMismatchException($"Cannot compare {compareResult}");
 
                         if (!(compareResultObj.ClassType is ScriptBool))
-                            throw new SystemException($"Cannot compare {compareResult}");
+                            throw new Exceptions.ScriptTypeMismatchException($"Cannot compare {compareResult}");
 
                         List<AstNode> currentBranch;
                         if (ScriptBool.AsCSharp(compareResultObj))
@@ -1182,7 +1053,7 @@ namespace HanabiLangLib.Interprets
                                 var guardVal = InterpretExpression(scope, matchCase.Guard).Ref;
                                 var guardObj = guardVal.TryObject;
                                 if (guardObj == null || !(guardObj.ClassType is ScriptBool))
-                                    throw new SystemException($"Cannot compare {guardVal}");
+                                    throw new Exceptions.ScriptTypeMismatchException($"Cannot compare {guardVal}");
                                 if (!ScriptBool.AsCSharp(guardObj))
                                     continue;
                             }
@@ -1225,7 +1096,7 @@ namespace HanabiLangLib.Interprets
                             var condVal = InterpretExpression(interpretScope, condition).Ref;
                             var condObj = condVal.TryObject;
                             if (condObj == null || !(condObj.ClassType is ScriptBool))
-                                throw new SystemException($"Cannot compare {condVal}");
+                                throw new Exceptions.ScriptTypeMismatchException($"Cannot compare {condVal}");
                             if (!ScriptBool.AsCSharp(condObj))
                                 break;
 
@@ -1281,7 +1152,7 @@ namespace HanabiLangLib.Interprets
                         var location = InterpretExpression(interpretScope, realNode.Iterable).Ref;
 
                         if (!ScriptIterable.TryGetIterable(location.TryObject, out var iter))
-                            throw new SystemException("For loop running failed, variable is not iterable");
+                            throw new Exceptions.ScriptTypeMismatchException("For loop running failed, variable is not iterable");
 
                         var hasBreak = false;
 
@@ -1297,7 +1168,7 @@ namespace HanabiLangLib.Interprets
                             else
                             {
                                 if (!ScriptIterable.TryGetIterable(item.TryObject, out var _initializerValues))
-                                    throw new SystemException($"{item} is not iterable");
+                                    throw new Exceptions.ScriptTypeMismatchException($"{item} is not iterable");
 
                                 List<ScriptValue> initializerValues;
                                 if (_initializerValues is List<ScriptValue>)
@@ -1306,7 +1177,7 @@ namespace HanabiLangLib.Interprets
                                     initializerValues = _initializerValues.ToList();
 
                                 if (initializerValues.Count != realNode.Initializers.Count)
-                                    throw new SystemException($"Expect {realNode.Initializers.Count} initializers in for loop, found {initializerValues.Count} initializers");
+                                    throw new ArgumentException($"Expect {realNode.Initializers.Count} initializers in for loop, found {initializerValues.Count} initializers");
 
                                 for (int i = 0; i < initializerValues.Count; i++)
                                 {
@@ -1373,10 +1244,10 @@ namespace HanabiLangLib.Interprets
                     {
                         var result = InterpretExpression(interpretScope, realNode.Value);
                         if (!result.Ref.IsObject)
-                            throw new SystemException($"{result.Ref} is not exception type");
+                            throw new Exceptions.ScriptTypeMismatchException($"{result.Ref} is not exception type");
                         object exception = ((ScriptObject)result.Ref.Value).BuildInObject;
                         if (!(exception is Exception))
-                            throw new SystemException($"{result.Ref} is not exception type");
+                            throw new Exceptions.ScriptTypeMismatchException($"{result.Ref} is not exception type");
                         throw (Exception)exception;
                     }
                 case VariableDefinitionNode realnode:
@@ -1403,7 +1274,7 @@ namespace HanabiLangLib.Interprets
                             else
                             {
                                 if (scriptVar.IsConstant)
-                                    throw new SystemException($"Cannot define fn {realNode.Name} to constant variable.");
+                                    throw new InvalidOperationException($"Cannot define fn {realNode.Name} to constant variable.");
                             }
                         }
                         if (scriptFns == null)
@@ -1431,7 +1302,7 @@ namespace HanabiLangLib.Interprets
                         }
 
                         scriptFns.AddFn(new ScriptFn(fnParameters,
-                            realNode.Body, interpretScope, realNode.IsStatic, realNode.Level), true);
+                            realNode.Body, interpretScope, realNode.IsStatic, realNode.Level, realNode.IsAsync), true);
                         return ValueReference.Empty;
                     }
                 case ClassDefineNode realNode:
@@ -1441,14 +1312,14 @@ namespace HanabiLangLib.Interprets
                         {
                             var superClass = InterpretExpression(interpretScope, item);
                             if (!superClass.Ref.IsClass)
-                                throw new SystemException($"{superClass} cannot be inherited");
+                                throw new Exceptions.ScriptTypeMismatchException($"{superClass} cannot be inherited");
                             superClasses.Add((ScriptClass)superClass.Ref.Value);
                         }
 
                         if (interpretScope.Variables.TryGetValue(realNode.Name, out ScriptVariable scriptVar))
                         {
                             if (scriptVar.IsConstant && !scriptVar.Value.IsClass)
-                                throw new SystemException($"Cannot define class {realNode.Name} to constant variable.");
+                                throw new InvalidOperationException($"Cannot define class {realNode.Name} to constant variable.");
                         }
 
                         ScriptClass scriptClass = new ScriptClass(realNode.Name, realNode.Body, interpretScope, superClasses, realNode.IsStatic, realNode.Level);
@@ -1465,20 +1336,47 @@ namespace HanabiLangLib.Interprets
                         if (interpretScope.Variables.TryGetValue(realNode.Name, out ScriptVariable scriptVar))
                         {
                             if (scriptVar.IsConstant && !scriptVar.Value.IsClass)
-                                throw new SystemException($"Cannot define class {realNode.Name} to constant variable.");
+                                throw new InvalidOperationException($"Cannot define enum {realNode.Name} to constant variable.");
                         }
 
-                        scriptVar = new ScriptVariable(realNode.Name, enumClass);
-                        interpretScope.Variables[realNode.Name] = scriptVar;
+                        var memberList = new List<ScriptValue>(realNode.Members.Count);
+                        var nameList = new List<ScriptValue>(realNode.Members.Count);
+                        var byName = new Dictionary<string, ScriptValue>(realNode.Members.Count);
+                        var byValue = new Dictionary<ScriptValue, ScriptValue>(realNode.Members.Count);
 
                         foreach (var kv in realNode.Members)
                         {
                             var value = InterpretExpression(interpretScope, kv.Value).Ref;
                             ScriptObject obj = enumClass.Create();
                             obj.BuildInObject = Tuple.Create(kv.Key, value);
+                            var memberVal = new ScriptValue(obj);
                             enumClass.Scope.Variables[kv.Key] = new ScriptVariable(kv.Key, null,
-                                new ScriptValue(obj), true, true, AccessibilityLevel.Public);
+                                memberVal, true, true, AccessibilityLevel.Public);
+                            memberList.Add(memberVal);
+                            nameList.Add(new ScriptValue(kv.Key));
+                            byName[kv.Key] = memberVal;
+                            if (!byValue.ContainsKey(value))
+                                byValue[value] = memberVal;
                         }
+
+                        enumClass.AddStaticMethod("GetValues", _ => new ScriptValue(new List<ScriptValue>(memberList)))
+                            .AddStaticMethod("GetNames", _ => new ScriptValue(new List<ScriptValue>(nameList)))
+                            .AddStaticMethod("FromName", new List<FnParameter> { new FnParameter("name", BasicTypes.Str) }, args =>
+                            {
+                                string n = ScriptStr.AsCSharp(args[0].TryObject);
+                                if (byName.TryGetValue(n, out var found))
+                                    return found;
+                                throw new KeyNotFoundException($"'{n}' is not found in enum {realNode.Name}");
+                            })
+                            .AddStaticMethod("FromValue", args =>
+                            {
+                                if (byValue.TryGetValue(args[0], out var found))
+                                    return found;
+                                throw new KeyNotFoundException($"Value '{args[0]}' is not found in enum {realNode.Name}");
+                            }, "value");
+
+                        scriptVar = new ScriptVariable(realNode.Name, enumClass);
+                        interpretScope.Variables[realNode.Name] = scriptVar;
                         return ValueReference.Empty;
                     }
                 default:
@@ -1617,7 +1515,7 @@ namespace HanabiLangLib.Interprets
                     {
                         ScriptValue clsVal = InterpretExpression(evalScope, clsPat.ClassExpr).Ref;
                         if (!clsVal.IsClass)
-                            throw new SystemException($"{clsPat.ClassExpr} is not a class");
+                            throw new Exceptions.ScriptTypeMismatchException($"{clsPat.ClassExpr} is not a class");
                         ScriptClass cls = clsVal.TryClass;
                         ScriptObject obj = subject.TryObject;
                         if (obj == null || !obj.IsTypeOrSubOf(cls))
@@ -1781,7 +1679,7 @@ namespace HanabiLangLib.Interprets
                             }
                             else/* if (left.Value is ScriptFns)*/
                             {
-                                throw new SystemException("Function cannot use operator '.'");
+                                throw new Exceptions.ScriptTypeMismatchException("Function cannot use operator '.'");
                             }
 
                             if (realNode.Right is VariableReferenceNode vr)
@@ -1793,11 +1691,14 @@ namespace HanabiLangLib.Interprets
                                     return new ValueReference(
                                         () =>
                                         {
-                                            if (dict.TryGetValue(keyVal, out var val))
-                                                return val;
+                                            lock (dict)
+                                            {
+                                                if (dict.TryGetValue(keyVal, out var val))
+                                                    return val;
+                                            }
                                             throw new KeyNotFoundException($"Key '{vr.Name}' not found in Dict");
                                         },
-                                        x => { dict[keyVal] = x; }
+                                        x => { lock (dict) { dict[keyVal] = x; } }
                                     );
                                 }
                                 return VariableReference(vr, left,
@@ -2050,7 +1951,7 @@ namespace HanabiLangLib.Interprets
 
                         ScriptObject obj = left.Ref.TryObject;
                         if (obj == null)
-                            throw new SystemException("Indexer can only apply in object");
+                            throw new Exceptions.ScriptTypeMismatchException("Indexer can only apply in object");
 
                         List<ScriptValue> indexes = new List<ScriptValue>();
                         foreach (var index in realNode.Indexes)
@@ -2070,58 +1971,67 @@ namespace HanabiLangLib.Interprets
                                 () =>
                                 {
                                     if (!hasGet)
-                                        throw new SystemException("Indexer cannot be read");
+                                        throw new InvalidOperationException("Indexer cannot be read");
                                     return getFn.Value.TryFunction.Call(obj, indexer);
                                 },
                                 x =>
                                 {
                                     if (!hasSet)
-                                        throw new SystemException("Indexer cannot be written");
+                                        throw new InvalidOperationException("Indexer cannot be written");
                                     setFn.Value.TryFunction.Call(obj, indexer, x);
                                 });
                         }
                         else
                         {
-                            throw new SystemException("The variable cannot use indexer");
+                            throw new InvalidOperationException("The variable cannot use indexer");
                         }
                     }
                 case FnDefineNode realNode:
                     {
                         // Lambda Function / get_fn / set_fn
-                        List<FnParameter> fnParameters = new List<FnParameter>();
-                        foreach (var param in realNode.Parameters)
+                        List<FnParameter> fnParameters = realNode.CachedSimpleParameters;
+                        if (fnParameters == null)
                         {
-                            HashSet<ScriptClass> dataTypes = null;
-                            ScriptValue defaultValue = null;
-                            if (param.DataType != null)
+                            bool isSimple = true;
+                            fnParameters = new List<FnParameter>(realNode.Parameters.Count);
+                            foreach (var param in realNode.Parameters)
                             {
-                                ScriptValue type = InterpretExpression(interpretScope, param.DataType).Ref;
-                                if (!type.IsDefinedTypes)
-                                    throw new SystemException($"Unexpected error: {realNode.Name}.{param.Name}");
-                                dataTypes = ((DefinedTypes)type.Value).Value;
+                                HashSet<ScriptClass> dataTypes = null;
+                                ScriptValue defaultValue = null;
+                                if (param.DataType != null)
+                                {
+                                    isSimple = false;
+                                    ScriptValue type = InterpretExpression(interpretScope, param.DataType).Ref;
+                                    if (!type.IsDefinedTypes)
+                                        throw new InvalidOperationException($"Unexpected type in parameter: {realNode.Name}.{param.Name}");
+                                    dataTypes = ((DefinedTypes)type.Value).Value;
+                                }
+                                if (param.DefaultValue != null)
+                                {
+                                    isSimple = false;
+                                    defaultValue = InterpretExpression(interpretScope, param.DefaultValue).Ref;
+                                }
+                                fnParameters.Add(new FnParameter(param.Name, dataTypes, defaultValue, param.IsMultiArgs));
                             }
-                            if (param.DefaultValue != null)
-                                defaultValue = InterpretExpression(interpretScope, param.DefaultValue).Ref;
-                            fnParameters.Add(new FnParameter(param.Name, dataTypes, defaultValue, param.IsMultiArgs));
+                            if (isSimple)
+                                realNode.CachedSimpleParameters = fnParameters;
                         }
-                        var scriptFns = new ScriptFns(realNode.Name);
-                        scriptFns.Fns.Add(new ScriptFn(fnParameters, realNode.Body,
-                                        interpretScope, realNode.IsStatic, realNode.Level));
+                        var scriptFns = new ScriptFns(realNode.Name, new ScriptFn(fnParameters, realNode.Body,
+                            interpretScope, realNode.IsStatic, realNode.Level, realNode.IsAsync));
 
                         if (scriptFns.IsLambda)
                             return new ValueReference(new ScriptValue(new ScriptBoundFns(scriptFns, null, AccessibilityLevel.Public)));
-                        else
-                            return new ValueReference(new ScriptValue(scriptFns));
+                        return new ValueReference(new ScriptValue(scriptFns));
                     }
                 case TernaryNode realNode:
                     {
                         var condition = InterpretExpression(interpretScope, realNode.Condition);
 
                         if (!(condition.Ref.Value is ScriptObject))
-                            throw new SystemException("Ternary condition should be boolean");
+                            throw new Exceptions.ScriptTypeMismatchException("Ternary condition should be boolean");
 
                         if (!(((ScriptObject)condition.Ref.Value).ClassType is ScriptBool))
-                            throw new SystemException("Ternary condition should be boolean");
+                            throw new Exceptions.ScriptTypeMismatchException("Ternary condition should be boolean");
 
                         if ((bool)((ScriptObject)condition.Ref.Value).BuildInObject)
                         {
@@ -2144,9 +2054,28 @@ namespace HanabiLangLib.Interprets
                             else if (scriptValue.IsClass)
                                 types.Add(scriptValue.TryClass);
                             else
-                                throw new SystemException($"{scriptValue} is not a type");
+                                throw new Exceptions.ScriptTypeMismatchException($"{scriptValue} is not a type");
                         }
                         return new ValueReference(new ScriptValue(new DefinedTypes(types)));
+                    }
+                case AwaitNode realNode:
+                    {
+                        ScriptValue val = InterpretExpression(interpretScope, realNode.Expression).Ref;
+                        ScriptObject obj = val.TryObject;
+                        if (obj != null && obj.IsTypeOrSubOf(BasicTypes.Task))
+                        {
+                            var task = ScriptTask.AsCSharp(obj);
+                            return new ValueReference(task.GetAwaiter().GetResult());
+                        }
+                        if (obj != null && obj.BuildInObject is System.Threading.Tasks.Task csTask)
+                        {
+                            csTask.GetAwaiter().GetResult();
+                            var prop = csTask.GetType().GetProperty("Result");
+                            if (prop != null && csTask.GetType().IsGenericType)
+                                return new ValueReference(BuildInClasses.FromCsObject(prop.GetValue(csTask)));
+                            return new ValueReference(ScriptValue.Null);
+                        }
+                        throw new Exceptions.ScriptTypeMismatchException($"{val} is not awaitable");
                     }
                 case CatchExpressionNode realNode:
                     {

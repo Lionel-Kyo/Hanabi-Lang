@@ -40,11 +40,17 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public static readonly ScriptException NullReferenceException = new ScriptException("NullReferenceException", Exception);
         public static readonly ScriptException TypeException = new ScriptException("TypeException", Exception);
         public static readonly ScriptException RuntimeException = new ScriptException("RuntimeException", Exception);
+        public static readonly ScriptException IOException = new ScriptException("IOException", Exception);
+        public static readonly ScriptException FileNotFoundException = new ScriptException("FileNotFoundException", IOException);
 
         public static ScriptObject CreateExceptionObject(Exception ex)
         {
             if (ex is HanibiException hex)
                 return hex.ExceptionObject;
+            if (ex is System.IO.FileNotFoundException)
+                return FileNotFoundException.Create(ex);
+            if (ex is System.IO.IOException)
+                return IOException.Create(ex);
             if (ex is ArgumentOutOfRangeException)
                 return ArgumentOutOfRangeException.Create(ex);
             if (ex is ArgumentException)
@@ -75,5 +81,11 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public static readonly ScriptJson5 Json5 = new ScriptJson5();
         public static readonly ScriptTimeSpan TimeSpan = new ScriptTimeSpan();
         public static readonly ScriptDateTime DateTime = new ScriptDateTime();
+        public static readonly ScriptTask Task = new ScriptTask();
+        public static readonly ScriptFile File = new ScriptFile();
+        public static readonly ScriptPath Path = new ScriptPath();
+        public static readonly ScriptMath Math = new ScriptMath();
+        public static readonly ScriptThread Thread = new ScriptThread();
+        public static readonly ScriptCsLib CsLib = new ScriptCsLib();
     }
 }

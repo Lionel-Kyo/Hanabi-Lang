@@ -222,13 +222,6 @@ namespace HanabiLangLib.Lexers
                             }
                             _pos += 2;
                         }
-                        // Number
-                        else if ((c == '+' || c == '-') && (
-                            (_pos + 1 < _input.Length && char.IsDigit(_input[_pos + 1])) || 
-                            (_pos + 2 < _input.Length && _input[_pos + 1] == '.' && char.IsDigit(_input[_pos + 2]))))
-                        {
-                            tokens.Add(ReadNumberToken());
-                        }
                         // EQUALS
                         else if (c == '=')
                         {
@@ -292,15 +285,21 @@ namespace HanabiLangLib.Lexers
                         break;
                     case '\"':
                     case '\'':
-                        if (_pos + 2 < _input.Length && _input[_pos + 1] == c && _input[_pos + 2] == c)
                         {
-                            _pos += 3;
-                            tokens.Add(new Token(TokenType.STRING, ReadString(new string(c, 3), readInterpolatedChunk: false, isLiteral: true, isMultiline: true), startPos, startLine));
-                        }
-                        else
-                        {
-                            _pos++;
-                            tokens.Add(new Token(TokenType.STRING, ReadString(c.ToString(), readInterpolatedChunk: false, isLiteral: false, isMultiline: false), startPos, startLine));
+                            int quoteCount = 0;
+                            while (_pos + quoteCount < _input.Length && _input[_pos + quoteCount] == c)
+                                quoteCount++;
+
+                            if (quoteCount >= 3)
+                            {
+                                _pos += quoteCount;
+                                tokens.Add(new Token(TokenType.STRING, ReadRawString(c, quoteCount), startPos, startLine));
+                            }
+                            else
+                            {
+                                _pos++;
+                                tokens.Add(new Token(TokenType.STRING, ReadString(c.ToString(), readInterpolatedChunk: false, isLiteral: false, isMultiline: false), startPos, startLine));
+                            }
                         }
                         break;
                     case '@':
@@ -323,30 +322,47 @@ namespace HanabiLangLib.Lexers
                         }
                         break;
                     case '$':
-                        if (_pos + 3 < _input.Length && (_input[_pos + 1] == '\'' || _input[_pos + 1] == '\"') && (_input[_pos + 2] == _input[_pos + 1]) && (_input[_pos + 3] == _input[_pos + 1]))
                         {
-                            string delimiter = new string(_input[_pos + 1], 3);
-                            _pos += 4;
-                            var chunks = ReadInterpolatedString(delimiter, isLiteral: true, isMultiline: true);
-                            tokens.Add(new InterpolatedStringToken(TokenType.INTERPOLATED_STRING, "", startPos, startLine, chunks.Item1, chunks.Item2));
-                        }
-                        else if (_pos + 1 < _input.Length && (_input[_pos + 1] == '\'' || _input[_pos + 1] == '\"'))
-                        {
-                            string delimiter = _input[_pos + 1].ToString();
-                            _pos += 2;
-                            var chunks = ReadInterpolatedString(delimiter, isLiteral: false, isMultiline: false);
-                            tokens.Add(new InterpolatedStringToken(TokenType.INTERPOLATED_STRING, "", startPos, startLine, chunks.Item1, chunks.Item2));
-                        }
-                        else if (_pos + 2 < _input.Length && _input[_pos + 1] == '@' && (_input[_pos + 2] == '\'' || _input[_pos + 2] == '\"'))
-                        {
-                            string delimiter = _input[_pos + 2].ToString();
-                            _pos += 3;
-                            var chunks = ReadInterpolatedString(delimiter, isLiteral: true, isMultiline: true);
-                            tokens.Add(new InterpolatedStringToken(TokenType.INTERPOLATED_STRING, "", startPos, startLine, chunks.Item1, chunks.Item2));
-                        }
-                        else
-                        {
-                            goto default;
+                            int dollarCount = 0;
+                            while (_pos + dollarCount < _input.Length && _input[_pos + dollarCount] == '$')
+                                dollarCount++;
+
+                            int afterDollars = _pos + dollarCount;
+                            if (afterDollars < _input.Length && (_input[afterDollars] == '\'' || _input[afterDollars] == '\"'))
+                            {
+                                char q = _input[afterDollars];
+                                int quoteCount = 0;
+                                while (afterDollars + quoteCount < _input.Length && _input[afterDollars + quoteCount] == q)
+                                    quoteCount++;
+
+                                if (quoteCount >= 3)
+                                {
+                                    _pos = afterDollars + quoteCount;
+                                    var chunks = ReadInterpolatedRawString(q, quoteCount, dollarCount);
+                                    tokens.Add(new InterpolatedStringToken(TokenType.INTERPOLATED_STRING, "", startPos, startLine, chunks.Item1, chunks.Item2));
+                                }
+                                else if (dollarCount == 1)
+                                {
+                                    _pos += 2;
+                                    var chunks = ReadInterpolatedString(q.ToString(), isLiteral: false, isMultiline: false);
+                                    tokens.Add(new InterpolatedStringToken(TokenType.INTERPOLATED_STRING, "", startPos, startLine, chunks.Item1, chunks.Item2));
+                                }
+                                else
+                                {
+                                    throw new FormatException($"Multiple '$' prefixes require a raw string literal (at least 3 quotes) at line {startLine}, position {startPos}");
+                                }
+                            }
+                            else if (dollarCount == 1 && _pos + 2 < _input.Length && _input[_pos + 1] == '@' && (_input[_pos + 2] == '\'' || _input[_pos + 2] == '\"'))
+                            {
+                                string delimiter = _input[_pos + 2].ToString();
+                                _pos += 3;
+                                var chunks = ReadInterpolatedString(delimiter, isLiteral: true, isMultiline: true);
+                                tokens.Add(new InterpolatedStringToken(TokenType.INTERPOLATED_STRING, "", startPos, startLine, chunks.Item1, chunks.Item2));
+                            }
+                            else
+                            {
+                                goto default;
+                            }
                         }
                         break;
                     default:
@@ -523,15 +539,15 @@ namespace HanabiLangLib.Lexers
                     }
                 }
 
-                // verbatim literal
-                if (delimiter.Length == 1 && c == delimiter[0] && _pos + 1 < _input.Length && _input[_pos + 1] == delimiter[0])
+                // verbatim literal "" escape
+                if (isLiteral && delimiterLength == 1 && c == delimiter[0] && _pos + 1 < _input.Length && _input[_pos + 1] == delimiter[0])
                 {
                     result.Append(delimiter[0]);
                     _pos += 2;
                     continue;
                 }
 
-                if (_pos + delimiterLength <= _input.Length && _input.Substring(_pos, delimiterLength) == delimiter)
+                if (MatchesDelimiter(delimiter))
                 {
                     _pos += delimiterLength;
                     return result.ToString();
@@ -623,6 +639,249 @@ namespace HanabiLangLib.Lexers
 
             // Check for unclosed string
             throw new FormatException($"Unterminated string at line {_line}, position {_pos}");
+        }
+
+        private bool MatchesDelimiter(string delimiter)
+        {
+            if (_pos + delimiter.Length > _input.Length)
+                return false;
+            for (int i = 0; i < delimiter.Length; i++)
+            {
+                if (_input[_pos + i] != delimiter[i])
+                    return false;
+            }
+            return true;
+        }
+
+        private bool MatchesQuoteRun(char quoteChar, int quoteCount)
+        {
+            if (_pos + quoteCount > _input.Length)
+                return false;
+            for (int i = 0; i < quoteCount; i++)
+            {
+                if (_input[_pos + i] != quoteChar)
+                    return false;
+            }
+            return _pos + quoteCount >= _input.Length || _input[_pos + quoteCount] != quoteChar;
+        }
+
+        private bool TrySkipRawOpeningNewline()
+        {
+            int p = _pos;
+            while (p < _input.Length && (_input[p] == ' ' || _input[p] == '\t'))
+                p++;
+            if (p < _input.Length && (_input[p] == '\r' || _input[p] == '\n'))
+            {
+                _line++;
+                if (_input[p] == '\r' && p + 1 < _input.Length && _input[p + 1] == '\n')
+                    p++;
+                _pos = p + 1;
+                return true;
+            }
+            return false;
+        }
+
+        private static string StripRawIndentation(string content, string indent)
+        {
+            if (string.IsNullOrEmpty(indent))
+                return content;
+            var lines = content.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+            var sb = new StringBuilder(content.Length);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (line.Length > 0)
+                {
+                    if (line.StartsWith(indent, StringComparison.Ordinal))
+                        sb.Append(line, indent.Length, line.Length - indent.Length);
+                    else
+                        sb.Append(line.TrimStart(' ', '\t'));
+                }
+                if (i + 1 < lines.Length)
+                    sb.Append(Environment.NewLine);
+            }
+            return sb.ToString();
+        }
+
+        private string ReadRawString(char quoteChar, int quoteCount)
+        {
+            int startLine = _line;
+            int startPos = _pos;
+            bool isMultiline = TrySkipRawOpeningNewline();
+            var sb = new StringBuilder();
+
+            while (_pos < _input.Length)
+            {
+                char c = _input[_pos];
+                if (c == quoteChar && MatchesQuoteRun(quoteChar, quoteCount))
+                {
+                    _pos += quoteCount;
+                    string raw = sb.ToString();
+                    if (!isMultiline)
+                        return raw;
+
+                    int lastNl = raw.LastIndexOf('\n');
+                    if (lastNl >= 0)
+                    {
+                        int cut = (lastNl > 0 && raw[lastNl - 1] == '\r') ? lastNl - 1 : lastNl;
+                        string closingIndent = raw.Substring(lastNl + 1);
+                        bool onlyWs = true;
+                        for (int i = 0; i < closingIndent.Length; i++)
+                        {
+                            if (closingIndent[i] != ' ' && closingIndent[i] != '\t')
+                            {
+                                onlyWs = false;
+                                break;
+                            }
+                        }
+                        if (onlyWs)
+                            return StripRawIndentation(raw.Substring(0, cut), closingIndent);
+                    }
+                    return raw;
+                }
+
+                if (c == '\r' || c == '\n')
+                {
+                    if (!isMultiline)
+                        throw new FormatException($"Newline in single-line raw string at line {_line}, position {_pos}");
+                    _line++;
+                    if (c == '\r' && _pos + 1 < _input.Length && _input[_pos + 1] == '\n')
+                        _pos++;
+                    _pos++;
+                    sb.Append(Environment.NewLine);
+                }
+                else
+                {
+                    sb.Append(c);
+                    _pos++;
+                }
+            }
+            throw new FormatException($"Unterminated raw string starting at line {startLine}, position {startPos}");
+        }
+
+        private Tuple<List<string>, List<List<Token>>> ReadInterpolatedRawString(char quoteChar, int quoteCount, int dollarCount)
+        {
+            int startLine = _line;
+            int startPos = _pos;
+            bool isMultiline = TrySkipRawOpeningNewline();
+            var texts = new List<string>();
+            var interpolatedTokens = new List<List<Token>>();
+            var sb = new StringBuilder();
+
+            while (_pos < _input.Length)
+            {
+                char c = _input[_pos];
+                if (c == quoteChar && MatchesQuoteRun(quoteChar, quoteCount))
+                {
+                    _pos += quoteCount;
+                    string lastText = sb.ToString();
+                    string closingIndent = "";
+                    if (isMultiline)
+                    {
+                        int lastNl = lastText.LastIndexOf('\n');
+                        if (lastNl >= 0)
+                        {
+                            int cut = (lastNl > 0 && lastText[lastNl - 1] == '\r') ? lastNl - 1 : lastNl;
+                            string candidate = lastText.Substring(lastNl + 1);
+                            bool onlyWs = true;
+                            for (int i = 0; i < candidate.Length; i++)
+                            {
+                                if (candidate[i] != ' ' && candidate[i] != '\t')
+                                {
+                                    onlyWs = false;
+                                    break;
+                                }
+                            }
+                            if (onlyWs)
+                            {
+                                closingIndent = candidate;
+                                lastText = lastText.Substring(0, cut);
+                            }
+                        }
+                    }
+                    texts.Add(lastText);
+
+                    if (isMultiline && !string.IsNullOrEmpty(closingIndent))
+                    {
+                        for (int i = 0; i < texts.Count; i++)
+                        {
+                            if (texts[i] == null) continue;
+                            if (i == 0)
+                                texts[i] = StripRawIndentation(texts[i], closingIndent);
+                            else
+                            {
+                                // Only strip indentation after newlines in subsequent chunks
+                                int firstNl = texts[i].IndexOf('\n');
+                                if (firstNl >= 0)
+                                {
+                                    string head = texts[i].Substring(0, firstNl + 1);
+                                    string tail = StripRawIndentation(texts[i].Substring(firstNl + 1), closingIndent);
+                                    texts[i] = head + tail;
+                                }
+                            }
+                        }
+                    }
+                    return Tuple.Create(texts, interpolatedTokens);
+                }
+
+                if (c == '{')
+                {
+                    int openCount = 0;
+                    while (_pos + openCount < _input.Length && _input[_pos + openCount] == '{')
+                        openCount++;
+
+                    if (openCount >= dollarCount)
+                    {
+                        for (int i = 0; i < openCount - dollarCount; i++)
+                            sb.Append('{');
+                        _pos += openCount;
+                        texts.Add(sb.ToString());
+                        sb.Clear();
+
+                        var exprTokens = this.Tokenize(TokenType.CLOSE_CURLY_BRACKET);
+                        if (exprTokens.Count == 0 || exprTokens[exprTokens.Count - 1].Type != TokenType.CLOSE_CURLY_BRACKET)
+                            throw new FormatException($"Invalid interpolated raw string, missing '}}' at line {_line}, position {_pos}");
+                        exprTokens.RemoveAt(exprTokens.Count - 1);
+                        if (exprTokens.Count == 0)
+                            throw new FormatException($"Invalid interpolated raw string, expression required inside braces at line {_line}, position {_pos}");
+
+                        // Consume remaining (dollarCount - 1) closing braces
+                        for (int i = 1; i < dollarCount; i++)
+                        {
+                            if (_pos >= _input.Length || _input[_pos] != '}')
+                                throw new FormatException($"Expected {dollarCount} closing braces '}}' in interpolated raw string at line {_line}, position {_pos}");
+                            _pos++;
+                        }
+
+                        interpolatedTokens.Add(exprTokens);
+                        texts.Add(null);
+                        continue;
+                    }
+                    else
+                    {
+                        sb.Append(c, openCount);
+                        _pos += openCount;
+                        continue;
+                    }
+                }
+
+                if (c == '\r' || c == '\n')
+                {
+                    if (!isMultiline)
+                        throw new FormatException($"Newline in single-line raw string at line {_line}, position {_pos}");
+                    _line++;
+                    if (c == '\r' && _pos + 1 < _input.Length && _input[_pos + 1] == '\n')
+                        _pos++;
+                    _pos++;
+                    sb.Append(Environment.NewLine);
+                }
+                else
+                {
+                    sb.Append(c);
+                    _pos++;
+                }
+            }
+            throw new FormatException($"Unterminated interpolated raw string starting at line {startLine}, position {startPos}");
         }
 
         /// <returns>(texts, interpolatedTokens)</returns>

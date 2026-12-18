@@ -1,8 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.Collections.Generic;
 
 namespace HanabiLangLib.Interprets.ScriptTypes
 {
@@ -11,36 +7,16 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public ScriptUnzipable() :
             base("Unzipable", new List<ScriptClass> { BasicTypes.Iterable }, isStatic: false)
         {
-            this.AddFunction(OBJECT_INITIALZATION, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("value")
-            }, args =>
+            this.AddConstructor(args =>
             {
                 ScriptObject _this = args[0].TryObject;
-                ScriptObject value = args[1].TryObject;
-
-                if (!ScriptIterable.TryGetIterable(value, out var iter))
-                    throw new SystemException("Create List failed, variable is not enumerable");
-
+                if (!ScriptIterable.TryGetIterable(args[1].TryObject, out var iter))
+                    throw new Exceptions.ScriptTypeMismatchException("Create Unzipable failed, variable is not iterable");
                 _this.BuildInObject = iter;
                 return ScriptValue.Null;
-            });
-
-            AddVariable(GET_ITERABLE, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                return new ScriptValue(BasicTypes.Iterable.Create(AsCSharp(_this)));
-            }, null, false, null);
-
-            this.AddFunction(TO_STR, new List<FnParameter>()
-            {
-                new FnParameter("this")
-            }, args =>
-            {
-                ScriptObject _this = (ScriptObject)args[0].Value;
-                return new ScriptValue($"<object: {_this.ClassType.Name}>");
-            });
+            }, "value")
+            .AddProperty(GET_ITERABLE, o => new ScriptValue(BasicTypes.Iterable.Create(AsCSharp(o))))
+            .AddMethod(TO_STR, args => new ScriptValue($"<object: {args[0].TryObject.ClassType.Name}>"));
         }
 
         public override ScriptObject Create() => new ScriptObject(this, (IEnumerable<ScriptValue>)new List<ScriptValue>());

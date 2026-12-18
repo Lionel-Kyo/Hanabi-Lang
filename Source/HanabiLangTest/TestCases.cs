@@ -114,8 +114,7 @@ try {
     value1 = list[3];
 } catch {
     value2 = ""Passed"";
-}
-finally {
+} finally {
     value3 = ""End"";
 }
 ";
@@ -672,8 +671,8 @@ const result2 = test.__ITER__.ToList();
         public static void IteratorTest2()
         {
             string sourceCode = @"
-const result1 = range(25, 50).SelectWithIndex((value, index) => *[value, index]).Where((value, index) => index >= 10).Select((value, index) => $""{index}: {value}"").ToList();
-const result2 = range(25, 50).__ITER__.SelectWithIndex((value, index) => *[value, index]).Where((value, index) => index >= 10).Select((value, index) => $""{index}: {value}"").ToList();
+const result1 = range(25, 50).Select((value, index) => *[value, index]).Where((value, index) => index >= 10).Select((value, index) => $""{index}: {value}"").ToList();
+const result2 = range(25, 50).__ITER__.Select((value, index) => *[value, index]).Where((value, index) => index >= 10).Select((value, index) => $""{index}: {value}"").ToList();
 ";
             var values = Interpret(sourceCode, out var interpreter, "result1", "result2");
             var result = Enumerable.Range(25, 25).Select((value, index) => Tuple.Create(value, index)).Where(vi => vi.Item2 >= 10).Select(vi => new ScriptValue($"{vi.Item2}: {vi.Item1}")).ToList();
@@ -1039,7 +1038,7 @@ const r13 = nums.Max(x => -x);
 const r14 = nums.Min(x => -x);
 const r15 = nums.TakeWhile(x => x < 4).ToList();
 const r16 = nums.SkipWhile(x => x < 4).ToList();
-const r17 = nums.WhereWithIndex((x, i) => i % 2 == 0).ToList();
+const r17 = nums.Where((x, i) => i % 2 == 0).ToList();
 
 const pairs = [[1, 20], [2, 10], [1, 10]];
 const sorted = pairs.OrderBy(p => p[0]).ThenByDescending(p => p[1]).ToList();
@@ -1150,19 +1149,180 @@ const r5 = ~0;
             CheckEquals(values["r5"], new ScriptValue(-1));
         }
 
+        public static void OperatorPriorityTest()
+        {
+            string sourceCode = @"
+import 'Type'
+
+// 1. Power (**), unary minus, multiplicative, additive, and shifts (<<, >>)
+// 2 ** 3 ** 2 = 512; -2 ** 3 -> -(2 ** 3) = -8
+const p_power_right = 2 ** 3 ** 2;
+const p_mul_add = 2 + 3 * 4 ** 2 % 5 - 1;             // 3 * 16 = 48; 48 % 5 = 3; 2 + 3 - 1 = 4
+const p_shift_add = 1 + 2 << 3 + 1;                 // (1 + 2) << (3 + 1) = 3 << 4 = 48
+const p_rshift_chain = 64 >> 2 >> 1;                // (64 >> 2) >> 1 = 16 >> 1 = 8
+const p_shift_mix = 32 >> 2 << 1 + 1;               // (32 >> 2) << (1 + 1) = 8 << 2 = 32
+const p_neg_power = -2 ** 3;                        // -(2 ** 3) = -8
+const p_neg_power_even = -2 ** 2;                   // -(2 ** 2) = -4
+const p_power_neg_exp = 2 ** -1;                    // 2 ** (-1) = 0.5
+const p_ternary_chain = false ? 1 : true ? 2 : 3;   // 2
+const p_shift_cmp = (1 << 3) > 4 == true;             // 8 > 4 (true) == true -> true
+
+// 2. Bitwise (~, &, ^, |) vs shifts, comparisons (>=, <=, <, >, ==, !=), and logical (&&, ||)
+// Precedence: shift > relational/equality > & > ^ > | > && > ||
+const p_bitwise = ~0 & 15 ^ 6 | 1;                  // (~0 = -1) -> (-1 & 15 = 15) -> (15 ^ 6 = 9) -> (9 | 1 = 9)
+const p_bit_vs_cmp = (6 & 3) == 2 | (5 & 1) == 1;   // 2 == 2 (true) | 1 == 1 (true) -> true
+const p_cmp_ge_chain = 5 >= 5 && 6 >= 5 && 4 >= 5 == false && 5 >= 5 != false; // true
+const p_logic_prec = true || false && false;        // true || (false && false) -> true
+const p_cmp_logic = 10 > 5 && 3 <= 3 || 2 != 2 && 1 < 0; // (true && true) || (false && false) -> true
+
+// 3. Identity (is / is not) with comparison, logical, and ternary
+const val = 42;
+const p_is_op = Type(val).Value == int && !(Type(val).Value is str) && (Type(val).Value is not null);
+const p_ternary_prec = 10 > 5 ? 2 + 3 * 4 : 100;    // 14
+const p_ternary_assign_base = 0;
+let t = p_ternary_assign_base;
+t += 5 >= 5 ? 2 * 3 : 10;                           // 0 + 6 = 6
+const p_ternary_compound = t;
+
+// 4. Null-handling (??, ?., ?[], ?()) + short-circuiting
+let sideEffects = 0;
+fn bump(delta) {
+    sideEffects += delta;
+    return delta;
+}
+
+const obj = {
+    nested: { count: 7 },
+    items: [10, 20, 30],
+    greet: x => x * 2
+};
+const obj2 = {
+    nested: { count: 7 },
+    items: [10, 20, 30],
+    greet: x => x * 2,
+    value: 0,
+    flag: false
+};
+const nilObj = null;
+const zeroObj = { count: 0, label: '' };
+
+// Null-conditional chaining on object, index, and call
+const p_null_cond_hit = obj?.nested?.count + obj?.items?[1] + obj?.greet?(3); // 7 + 20 + 6 = 33
+const p_null_cond_miss = nilObj?.nested?.count ?? nilObj?.items?[0] ?? nilObj?.greet?(bump(100)) ?? 99;
+const p_after_null_miss = sideEffects; // 0 (nilObj?.greet?() short-circuited)
+
+// Non-null falsey values (0, '') should not trigger ?? fallback
+const p_zero_not_null = zeroObj?.count ?? 42;      // 0
+const p_empty_not_null = zeroObj?.label ?? 'fallback'; // ''
+
+// ! binds tighter than ?? without parentheses: (!obj2?.flag) ?? false -> (!false) ?? false -> true
+const p_bang_null_coal = !obj2?.flag ?? false;
+
+// Null-coalescing with logical and ternary
+const p_null_coal = nilObj?.value ?? (false && bump(50) ? 1 : 2 + 3 * 2); // 8
+const p_after_short_circuit = sideEffects; // still 0
+
+// 5. Prefix/Postfix ++, -- and compound assignments (+=, -=, *=, /=, %=)
+let n = 5;
+const p_post_inc = n++;        // returns 5, n becomes 6
+const p_pre_inc = ++n;         // n becomes 7, returns 7
+const p_post_dec = n--;        // returns 7, n becomes 6
+const p_pre_dec = --n;         // n becomes 5, returns 5
+
+n += 2 * 3;                    // n = 5 + 6 = 11
+n -= 1 + 2;                    // n = 11 - 3 = 8
+n *= 1 + 2;                    // n = 8 * 3 = 24
+n /= 2 + 2;                    // n = 24 / 4 = 6
+n %= 2 + 2;                    // n = 6 % 4 = 2
+const p_final_n = n;
+";
+
+            var values = Interpret(
+                sourceCode,
+                out _,
+                "p_power_right",
+                "p_mul_add",
+                "p_shift_add",
+                "p_rshift_chain",
+                "p_shift_mix",
+                "p_neg_power",
+                "p_neg_power_even",
+                "p_power_neg_exp",
+                "p_ternary_chain",
+                "p_shift_cmp",
+                "p_bitwise",
+                "p_bit_vs_cmp",
+                "p_cmp_ge_chain",
+                "p_logic_prec",
+                "p_cmp_logic",
+                "p_is_op",
+                "p_ternary_prec",
+                "p_ternary_compound",
+                "p_null_cond_hit",
+                "p_null_cond_miss",
+                "p_after_null_miss",
+                "p_zero_not_null",
+                "p_empty_not_null",
+                "p_bang_null_coal",
+                "p_null_coal",
+                "p_after_short_circuit",
+                "p_post_inc",
+                "p_pre_inc",
+                "p_post_dec",
+                "p_pre_dec",
+                "p_final_n"
+            );
+
+            CheckEquals(values["p_power_right"], new ScriptValue(512.0));
+            CheckEquals(values["p_mul_add"], new ScriptValue(4.0));
+            CheckEquals(values["p_shift_add"], new ScriptValue(48));
+            CheckEquals(values["p_rshift_chain"], new ScriptValue(8));
+            CheckEquals(values["p_shift_mix"], new ScriptValue(32));
+            CheckEquals(values["p_neg_power"], new ScriptValue(-8.0));
+            CheckEquals(values["p_neg_power_even"], new ScriptValue(-4.0));
+            CheckEquals(values["p_power_neg_exp"], new ScriptValue(0.5));
+            CheckEquals(values["p_ternary_chain"], new ScriptValue(2));
+            CheckEquals(values["p_shift_cmp"], new ScriptValue(true));
+
+            CheckEquals(values["p_bitwise"], new ScriptValue(9));
+            CheckEquals(values["p_bit_vs_cmp"], new ScriptValue(true));
+            CheckEquals(values["p_cmp_ge_chain"], new ScriptValue(true));
+            CheckEquals(values["p_logic_prec"], new ScriptValue(true));
+            CheckEquals(values["p_cmp_logic"], new ScriptValue(true));
+
+            CheckEquals(values["p_is_op"], new ScriptValue(true));
+            CheckEquals(values["p_ternary_prec"], new ScriptValue(14));
+            CheckEquals(values["p_ternary_compound"], new ScriptValue(6));
+
+            CheckEquals(values["p_null_cond_hit"], new ScriptValue(33));
+            CheckEquals(values["p_null_cond_miss"], new ScriptValue(99));
+            CheckEquals(values["p_after_null_miss"], new ScriptValue(0));
+            CheckEquals(values["p_zero_not_null"], new ScriptValue(0));
+            CheckEquals(values["p_empty_not_null"], new ScriptValue(""));
+            CheckEquals(values["p_bang_null_coal"], new ScriptValue(true));
+            CheckEquals(values["p_null_coal"], new ScriptValue(8));
+            CheckEquals(values["p_after_short_circuit"], new ScriptValue(0));
+
+            CheckEquals(values["p_post_inc"], new ScriptValue(5));
+            CheckEquals(values["p_pre_inc"], new ScriptValue(7));
+            CheckEquals(values["p_post_dec"], new ScriptValue(7));
+            CheckEquals(values["p_pre_dec"], new ScriptValue(5));
+            CheckEquals(values["p_final_n"], new ScriptValue(2.0));
+        }
+
         public static void OverloadAndMultiReturnTest()
         {
             string sourceCode = @"
-fn describe(v: int) => ""int:"" + v;
-fn describe(v: str) => ""str:"" + v;
-fn describe(v, prefix = ""any"") => prefix + "":"" + v;
+fn describe(v: int) => 'int:' + v;
+fn describe(v: str) => 'str:' + v;
+fn describe(v, prefix = 'any') => prefix + ':' + v;
 
 fn pair(a, b) {
     return a + 1, b + 2;
 }
 
 const r1 = describe(42);
-const r2 = describe(""ok"");
+const r2 = describe('ok');
 const r3 = describe(true);
 const p1, p2 = pair(10, 20);
 const merged = [*[1, 2], *[3, 4]];
@@ -1379,6 +1539,330 @@ const r7 = dt1.TimeOfDay.TotalMinutes;
             var values = Interpret(complete, out _, "c1", "c2");
             CheckEquals(values["c1"], new ScriptValue(0));
             CheckEquals(values["c2"], new ScriptValue(5));
+        }
+
+        public static void AsyncAwaitTest()
+        {
+            string sourceCode = @"
+async fn compute(x) {
+    await Task.Delay(5);
+    return x * 2;
+}
+
+const doubleAsync = async (x) => {
+    const v = await compute(x);
+    return v + 1;
+};
+
+const oneLineAsync = async x => x + 10;
+
+class Worker {
+    public async fn Work(this, n) {
+        await Task.Delay(5);
+        return n * 3;
+    }
+}
+
+const t1 = compute(5);
+const t2 = doubleAsync(5);
+const t3 = oneLineAsync(5);
+const w = Worker();
+const t4 = w.Work(4);
+const t5 = Task.Run(() => 99);
+const all = await Task.WhenAll([t1, t2, t3, t4, t5]);
+
+let caughtErr = """";
+async fn failAsync() {
+    await Task.Delay(1);
+    throw InvalidOperationException(""async boom"");
+}
+try {
+    await failAsync();
+} catch (e: InvalidOperationException) {
+    caughtErr = e.Message;
+}
+";
+            var values = Interpret(sourceCode, out _, "all", "caughtErr");
+            CheckEquals(values["all"], new ScriptValue(new List<ScriptValue>
+            {
+                new ScriptValue(10),
+                new ScriptValue(11),
+                new ScriptValue(15),
+                new ScriptValue(12),
+                new ScriptValue(99)
+            }));
+            CheckEquals(values["caughtErr"], new ScriptValue("async boom"));
+        }
+
+        public static void ReferenceVsValueEqualityTest()
+        {
+            string sourceCode = @"
+const l1 = [1, 2, 3];
+const l2 = [1, 2, 3];
+const l3 = l1;
+
+const r1 = l1 == l2;
+const r2 = l1 != l2;
+const r3 = l1 is l2;
+const r4 = l1 is not l2;
+const r5 = l1 is l3;
+
+const d1 = { a: 1, b: 2 };
+const d2 = { b: 2, a: 1 };
+const d3 = d1;
+
+const r6 = d1 == d2;
+const r7 = d1 != d2;
+const r8 = d1 is d2;
+const r9 = d1 is not d2;
+const r10 = d1 is d3;
+
+const big1 = 100000;
+const big2 = 100000;
+const r11 = big1 == big2;
+const r12 = big1 is big2;
+const r13 = big1 is not big2;
+const r14 = null is null;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13", "r14");
+            CheckEquals(values["r1"], new ScriptValue(true));
+            CheckEquals(values["r2"], new ScriptValue(false));
+            CheckEquals(values["r3"], new ScriptValue(false));
+            CheckEquals(values["r4"], new ScriptValue(true));
+            CheckEquals(values["r5"], new ScriptValue(true));
+            CheckEquals(values["r6"], new ScriptValue(true));
+            CheckEquals(values["r7"], new ScriptValue(false));
+            CheckEquals(values["r8"], new ScriptValue(false));
+            CheckEquals(values["r9"], new ScriptValue(true));
+            CheckEquals(values["r10"], new ScriptValue(true));
+            CheckEquals(values["r11"], new ScriptValue(true));
+            CheckEquals(values["r12"], new ScriptValue(false));
+            CheckEquals(values["r13"], new ScriptValue(true));
+            CheckEquals(values["r14"], new ScriptValue(true));
+        }
+
+        public static void StandaloneAsyncLambdaTest()
+        {
+            string sourceCode = @"
+async () => 42;
+async x => x + 1;
+const r1 = await (async () => 42)();
+const r2 = await (async x => x * 3)(7);
+const r3 = await Task.Run(async () => await (async () => 99)());
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3");
+            CheckEquals(values["r1"], new ScriptValue(42));
+            CheckEquals(values["r2"], new ScriptValue(21));
+            CheckEquals(values["r3"], new ScriptValue(99));
+        }
+
+        public static void EnumOptimizedTest()
+        {
+            string sourceCode = @"
+enum Color {
+    Red,
+    Green = 10,
+    Blue
+}
+const r1 = Color.Red.Name;
+const r2 = Color.GetNames();
+const r3 = Color.GetValues().Length;
+const r4 = Color.FromName(""Green"").Value;
+const r5 = Color.FromValue(10).Name;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5");
+            CheckEquals(values["r1"], new ScriptValue("Red"));
+            CheckEquals(values["r2"], new ScriptValue(new List<ScriptValue> { new ScriptValue("Red"), new ScriptValue("Green"), new ScriptValue("Blue") }));
+            CheckEquals(values["r3"], new ScriptValue(3));
+            CheckEquals(values["r4"], new ScriptValue(10));
+            CheckEquals(values["r5"], new ScriptValue("Green"));
+        }
+
+        public static void FileAndPathTest()
+        {
+            string tempDir = System.IO.Path.GetTempPath();
+            string scriptPath = System.IO.Path.Combine(tempDir, "hanabi_test_script.hnb").Replace("\\", "/");
+            string sourceCode = @"
+import ""File""
+import ""Path""
+
+const sp = Path.ScriptPath;
+const sd = Path.ScriptDirectory;
+const tempFile = Path.Combine(sd, ""hanabi_io_test.txt"");
+let syncRead = """";
+let asyncRead = """";
+let existsAfterDelete = true;
+
+try {
+    File.WriteAllText(tempFile, ""hello sync"");
+    syncRead = File.ReadAllText(tempFile);
+    await File.WriteAllTextAsync(tempFile, ""hello async"");
+    asyncRead = await File.ReadAllTextAsync(tempFile);
+} finally {
+    if File.Exists(tempFile) {
+        File.Delete(tempFile);
+    }
+    existsAfterDelete = File.Exists(tempFile);
+}
+";
+            var tokens = new NewLexer(sourceCode).Tokenize();
+            var ast = new Parser(tokens).Parse();
+            var interpreter = new Interpreter(ast, null, null, scriptPath, true);
+            interpreter.Interpret(true, false);
+
+            CheckEquals(interpreter.CurrentScope.Variables["sp"].Value, new ScriptValue(scriptPath));
+            CheckEquals(interpreter.CurrentScope.Variables["syncRead"].Value, new ScriptValue("hello sync"));
+            CheckEquals(interpreter.CurrentScope.Variables["asyncRead"].Value, new ScriptValue("hello async"));
+            CheckEquals(interpreter.CurrentScope.Variables["existsAfterDelete"].Value, new ScriptValue(false));
+        }
+
+        public static void MathTest()
+        {
+            string sourceCode = @"
+import ""Math""
+
+const r1 = Math.Abs(-42);
+const r2 = Math.Sqrt(81);
+const r3 = Math.Pow(2, 10);
+const r4 = Math.Max(3, 9);
+const r5 = Math.Min(3, 9);
+const r6 = Math.Clamp(15, 0, 10);
+const r7 = Math.Round(3.14159, 2);
+const r8 = Math.Floor(3.9);
+const r9 = Math.Ceiling(3.1);
+const r10 = Math.PI > 3.14;
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10");
+            CheckEquals(values["r1"], new ScriptValue(42));
+            CheckEquals(values["r2"], new ScriptValue(9.0));
+            CheckEquals(values["r3"], new ScriptValue(1024.0));
+            CheckEquals(values["r4"], new ScriptValue(9));
+            CheckEquals(values["r5"], new ScriptValue(3));
+            CheckEquals(values["r6"], new ScriptValue(10.0));
+            CheckEquals(values["r7"], new ScriptValue(3.14));
+            CheckEquals(values["r8"], new ScriptValue(3.0));
+            CheckEquals(values["r9"], new ScriptValue(4.0));
+            CheckEquals(values["r10"], new ScriptValue(true));
+        }
+
+        public static void ThreadAndThreadSafetyTest()
+        {
+            string sourceCode = @"
+import ""Thread""
+
+const sharedList = [];
+const sharedDict = {};
+const threads = [];
+
+for t in range(4) {
+    const tid = t;
+    const th = Thread(() => {
+        for i in range(100) {
+            sharedList.Add(tid * 100 + i);
+            sharedDict[$""{tid}_{i}""] = i;
+        }
+    });
+    threads.Add(th);
+    th.Start();
+}
+
+for th in threads {
+    th.Join();
+}
+
+            const r1 = sharedList.Length;
+            const r2 = sharedDict.Length;
+            ";
+                        var values = Interpret(sourceCode, out _, "r1", "r2");
+                        CheckEquals(values["r1"], new ScriptValue(400));
+                        CheckEquals(values["r2"], new ScriptValue(400));
+                    }
+
+        public static void RawAndInterpolatedRawStringTest()
+        {
+            string sourceCode = @"
+const s1 = """"""hello ""world"" """""";
+const s2 = '''single ''raw'' ''';
+const s3 = """"""""contains """""" inside"""""""";
+const s4 = """"""
+    line1
+        line2
+    line3
+    """""";
+const x = 42;
+const s5 = $""""""val={x}"""""";
+const s6 = $$""""""json={ ""v"": {{x}} }"""""";
+const s7 = $$$'''
+    {
+        ""a"": {{{x}}},
+        ""b"": {literal}
+    }
+    ''';
+";
+            var values = Interpret(sourceCode, out _, "s1", "s2", "s3", "s4", "s5", "s6", "s7");
+            CheckEquals(values["s1"], new ScriptValue("hello \"world\" "));
+            CheckEquals(values["s2"], new ScriptValue("single ''raw'' "));
+            CheckEquals(values["s3"], new ScriptValue("contains \"\"\" inside"));
+            string expectedS4 = $"line1{Environment.NewLine}    line2{Environment.NewLine}line3";
+            CheckEquals(values["s4"], new ScriptValue(expectedS4));
+            CheckEquals(values["s5"], new ScriptValue("val=42"));
+            CheckEquals(values["s6"], new ScriptValue("json={ \"v\": 42 }"));
+            string expectedS7 = $"{{{Environment.NewLine}    \"a\": 42,{Environment.NewLine}    \"b\": {{literal}}{Environment.NewLine}}}";
+            CheckEquals(values["s7"], new ScriptValue(expectedS7));
+        }
+
+        public static void CsLibTest()
+        {
+            string sourceCode = @"
+import ""CsLib""
+
+const StringBuilder = CsLib.LoadType(""System.Text.StringBuilder"");
+const sb = StringBuilder();
+sb.Append(""Hello "");
+sb.Append(""CsLib"");
+const r1 = sb.ToString();
+
+const TestNs = CsLib.Import(""Testing.Test"");
+const r2 = TestNs.FnArg1((a, b) => a + b);
+
+const _, directImportErr = catch(0);
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2");
+            CheckEquals(values["r1"], new ScriptValue("Hello CsLib"));
+            CheckEquals(values["r2"], new ScriptValue(3));
+
+            AssertErrorHasLineAndReason("import \"System.Random\";", 1, "not a valid import");
+        }
+
+        public static void FlexibleCallbackAndIterableTest()
+        {
+            var fn0 = ScriptFns.Create("f0", _ => new ScriptValue(10));
+            var fn1 = ScriptFns.Create("f1", args => new ScriptValue(ScriptInt.AsCSharp(args[0].TryObject) * 2), "x");
+            if (!fn0.CanCall(0) || fn0.CanCall(1))
+                throw new SystemException("CanCall failed for fn0");
+            if (fn1.CanCall(0) || !fn1.CanCall(1))
+                throw new SystemException("CanCall failed for fn1");
+            CheckEquals(fn0.CallFlexible(new ScriptValue(5)), new ScriptValue(10));
+            CheckEquals(fn1.CallFlexible(new ScriptValue(5)), new ScriptValue(10));
+
+            string sourceCode = @"
+const nums = [10, 20, 30];
+const r1 = nums.Select(() => 1).ToList();
+const r2 = nums.Select(x => x + 1).ToList();
+const r3 = nums.Select((x, i) => x + i).ToList();
+const r4 = nums.Where(() => true).ToList();
+const r5 = nums.Where(x => x > 15).ToList();
+const r6 = nums.Where((x, i) => i != 1).ToList();
+const r7 = nums.SelectMany((x, i) => [x, i].__ITER__).ToList();
+";
+            var values = Interpret(sourceCode, out _, "r1", "r2", "r3", "r4", "r5", "r6", "r7");
+            CheckEquals(values["r1"], new ScriptValue(new List<ScriptValue> { new ScriptValue(1), new ScriptValue(1), new ScriptValue(1) }));
+            CheckEquals(values["r2"], new ScriptValue(new List<ScriptValue> { new ScriptValue(11), new ScriptValue(21), new ScriptValue(31) }));
+            CheckEquals(values["r3"], new ScriptValue(new List<ScriptValue> { new ScriptValue(10), new ScriptValue(21), new ScriptValue(32) }));
+            CheckEquals(values["r4"], new ScriptValue(new List<ScriptValue> { new ScriptValue(10), new ScriptValue(20), new ScriptValue(30) }));
+            CheckEquals(values["r5"], new ScriptValue(new List<ScriptValue> { new ScriptValue(20), new ScriptValue(30) }));
+            CheckEquals(values["r6"], new ScriptValue(new List<ScriptValue> { new ScriptValue(10), new ScriptValue(30) }));
+            CheckEquals(values["r7"], new ScriptValue(new List<ScriptValue> { new ScriptValue(10), new ScriptValue(0), new ScriptValue(20), new ScriptValue(1), new ScriptValue(30), new ScriptValue(2) }));
         }
     }
 }

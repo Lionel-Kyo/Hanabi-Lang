@@ -554,29 +554,14 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 TryGetIterable(args[0].TryObject, out var iter);
                 ScriptFns keySelector = args[1].TryFunction;
+                var fn = keySelector.FindBestForUpTo(2, out int arity);
                 IEnumerable<ScriptValue> result;
-                result = iter.Select((x) =>
-                {
-                    ScriptValue callResult = keySelector.Call(null, x);
-                    return callResult;
-                });
-                return new ScriptValue(BasicTypes.Iterable.Create(result));
-            });
-
-            this.AddFunction("SelectWithIndex", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("selector")
-            }, args =>
-            {
-                TryGetIterable(args[0].TryObject, out var iter);
-                ScriptFns keySelector = args[1].TryFunction;
-                IEnumerable<ScriptValue> result;
-                result = iter.Select((x, i) =>
-                {
-                    ScriptValue callResult = keySelector.Call(null, x, new ScriptValue(i));
-                    return callResult;
-                });
+                if (arity == 2)
+                    result = iter.Select((x, i) => x.IsUnzipable ? keySelector.Call((ScriptObject)null, x) : keySelector.CallDirect(fn, x, new ScriptValue(i)));
+                else if (arity == 1)
+                    result = iter.Select(x => keySelector.CallDirect(fn, x));
+                else
+                    result = iter.Select(_ => keySelector.CallDirect(fn));
                 return new ScriptValue(BasicTypes.Iterable.Create(result));
             });
 
@@ -588,27 +573,14 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 TryGetIterable(args[0].TryObject, out var iter);
                 ScriptFns keySelector = args[1].TryFunction;
-                var result = iter.SelectMany(x =>
-                {
-                    ScriptObject callResult = keySelector.Call(null, x).TryObject;
-                    return AsCSharp(callResult);
-                });
-                return new ScriptValue(BasicTypes.Iterable.Create(result));
-            });
-
-            this.AddFunction("SelectManyWithIndex", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("selector")
-            }, args =>
-            {
-                TryGetIterable(args[0].TryObject, out var iter);
-                ScriptFns keySelector = args[1].TryFunction;
-                var result = iter.SelectMany((x, i) =>
-                {
-                    ScriptObject callResult = keySelector.Call(null, x, new ScriptValue(i)).TryObject;
-                    return AsCSharp(callResult);
-                });
+                var fn = keySelector.FindBestForUpTo(2, out int arity);
+                IEnumerable<ScriptValue> result;
+                if (arity == 2)
+                    result = iter.SelectMany((x, i) => AsCSharp((x.IsUnzipable ? keySelector.Call((ScriptObject)null, x) : keySelector.CallDirect(fn, x, new ScriptValue(i))).TryObject));
+                else if (arity == 1)
+                    result = iter.SelectMany(x => AsCSharp(keySelector.CallDirect(fn, x).TryObject));
+                else
+                    result = iter.SelectMany(_ => AsCSharp(keySelector.CallDirect(fn).TryObject));
                 return new ScriptValue(BasicTypes.Iterable.Create(result));
             });
 
@@ -802,27 +774,14 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 TryGetIterable(args[0].TryObject, out var iter);
                 ScriptFns predicate = args[1].TryFunction;
-                var result = iter.Where(x =>
-                {
-                    ScriptObject callResult = predicate.Call(null, x).TryObject;
-                    return ScriptBool.AsCSharp(callResult);
-                });
-                return new ScriptValue(BasicTypes.Iterable.Create(result));
-            });
-
-            this.AddFunction("WhereWithIndex", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("predicate")
-            }, args =>
-            {
-                TryGetIterable(args[0].TryObject, out var iter);
-                ScriptFns predicate = args[1].TryFunction;
-                var result = iter.Where((x, i) =>
-                {
-                    ScriptObject callResult = predicate.Call(null, x, new ScriptValue(i)).TryObject;
-                    return ScriptBool.AsCSharp(callResult);
-                });
+                var fn = predicate.FindBestForUpTo(2, out int arity);
+                IEnumerable<ScriptValue> result;
+                if (arity == 2)
+                    result = iter.Where((x, i) => ScriptBool.AsCSharp((x.IsUnzipable ? predicate.Call((ScriptObject)null, x) : predicate.CallDirect(fn, x, new ScriptValue(i))).TryObject));
+                else if (arity == 1)
+                    result = iter.Where(x => ScriptBool.AsCSharp(predicate.CallDirect(fn, x).TryObject));
+                else
+                    result = iter.Where(_ => ScriptBool.AsCSharp(predicate.CallDirect(fn).TryObject));
                 return new ScriptValue(BasicTypes.Iterable.Create(result));
             });
 

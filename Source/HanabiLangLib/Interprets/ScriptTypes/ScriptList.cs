@@ -1,13 +1,8 @@
 ﻿using HanabiLangLib.Interprets.Json5Converter;
-using HanabiLangLib.Parses;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Numerics;
 using System.Text;
-using System.Threading.Tasks;
-using System.Xml.Linq;
 
 namespace HanabiLangLib.Interprets.ScriptTypes
 {
@@ -16,11 +11,8 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public ScriptList() :
             base("List", new List<ScriptClass> { BasicTypes.Iterable }, isStatic: false)
         {
-            this.InitializeOperators();
-
-            this.AddFunction(OBJECT_INITIALZATION, new List<FnParameter>()
+            this.AddConstructor(new List<FnParameter>
             {
-                new FnParameter("this"),
                 new FnParameter("value", (ScriptClass)null, new ScriptValue(), false)
             }, args =>
             {
@@ -39,475 +31,338 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 else if (value.IsTypeOrSubOf(BasicTypes.Iterable))
                 {
                     if (!ScriptIterable.TryGetIterable(value, out var iter))
-                        throw new SystemException("Create List failed, variable is not Iterable");
+                        throw new Exceptions.ScriptTypeMismatchException("Create List failed, variable is not Iterable");
 
                     _this.BuildInObject = new List<ScriptValue>(iter);
                 }
                 else
                 {
-                    throw new SystemException("Create List failed, variable is not int/Iterable");
+                    throw new Exceptions.ScriptTypeMismatchException("Create List failed, variable is not int/Iterable");
                 }
                 return ScriptValue.Null;
             });
 
-            AddVariable("Length", args =>
+            this.AddProperty("Length", o =>
             {
-                ScriptObject _this = args[0].TryObject; 
-                return new ScriptValue(AsCSharp(_this).Count);
-            }, null, false, null);
-
-            AddVariable(GET_ITERABLE, args =>
+                var list = AsCSharp(o);
+                lock (list) { return new ScriptValue(list.Count); }
+            })
+            .AddProperty(GET_ITERABLE, o =>
             {
-                ScriptObject _this = args[0].TryObject;
-                return new ScriptValue(BasicTypes.Iterable.Create(AsCSharp(_this)));
-            }, null, false, null);
-
-            this.AddFunction("Add", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("item")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                AsCSharp(_this).Add(args[1]);
-                return ScriptValue.Null;
+                var list = AsCSharp(o);
+                ScriptValue[] snapshot;
+                lock (list) { snapshot = list.ToArray(); }
+                return new ScriptValue(BasicTypes.Iterable.Create(snapshot));
             });
 
-            this.AddFunction("AddRange", new List<FnParameter>()
+            this.AddMethod("Add", args =>
             {
-                new FnParameter("this"),
-                new FnParameter("collection", BasicTypes.Iterable)
-            }, args =>
+                var list = AsCSharp(args[0].TryObject);
+                lock (list) { list.Add(args[1]); }
+                return ScriptValue.Null;
+            }, "item")
+            .AddMethod("AddRange", new List<FnParameter> { new FnParameter("collection", BasicTypes.Iterable) }, args =>
             {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 ScriptIterable.TryGetIterable(args[1].TryObject, out var collection);
-                AsCSharp(_this).AddRange(collection);
+                var items = collection.ToArray();
+                lock (list) { list.AddRange(items); }
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("Clear", new List<FnParameter>() { new FnParameter("this"), }, args =>
+            })
+            .AddMethod("Clear", args =>
             {
-                ScriptObject _this = args[0].TryObject;
-                AsCSharp(_this).Clear();
+                var list = AsCSharp(args[0].TryObject);
+                lock (list) { list.Clear(); }
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("Contains", new List<FnParameter>()
+            })
+            .AddMethod("Contains", args =>
             {
-                new FnParameter("this"),
-                new FnParameter("item")
-            }, args =>
+                var list = AsCSharp(args[0].TryObject);
+                lock (list) { return new ScriptValue(list.Contains(args[1])); }
+            }, "item")
+            .AddMethod("Exists", args =>
             {
-                ScriptObject _this = args[0].TryObject;
-                return new ScriptValue(AsCSharp(_this).Contains(args[1]));
-            });
-
-            this.AddFunction("Exists", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptFns match = (ScriptFns)args[1].Value;
-                var result = AsCSharp(_this).Exists(x =>
+                var list = AsCSharp(args[0].TryObject);
+                ScriptValue[] snap;
+                lock (list) { snap = list.ToArray(); }
+                ScriptFns match = args[1].TryFunction;
+                for (int i = 0; i < snap.Length; i++)
                 {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
+                    if (ScriptBool.AsCSharp(match.Call(null, snap[i]).TryObject))
+                        return new ScriptValue(true);
+                }
+                return new ScriptValue(false);
+            }, "match")
+            .AddMethod("Find", args =>
+            {
+                var list = AsCSharp(args[0].TryObject);
+                ScriptValue[] snap;
+                lock (list) { snap = list.ToArray(); }
+                ScriptFns match = args[1].TryFunction;
+                for (int i = 0; i < snap.Length; i++)
+                {
+                    if (ScriptBool.AsCSharp(match.Call(null, snap[i]).TryObject))
+                        return snap[i];
+                }
+                return ScriptValue.Null;
+            }, "match")
+            .AddMethod("FindLast", args =>
+            {
+                var list = AsCSharp(args[0].TryObject);
+                ScriptValue[] snap;
+                lock (list) { snap = list.ToArray(); }
+                ScriptFns match = args[1].TryFunction;
+                for (int i = snap.Length - 1; i >= 0; i--)
+                {
+                    if (ScriptBool.AsCSharp(match.Call(null, snap[i]).TryObject))
+                        return snap[i];
+                }
+                return ScriptValue.Null;
+            }, "match")
+            .AddMethod("FindAll", args =>
+            {
+                var list = AsCSharp(args[0].TryObject);
+                ScriptValue[] snap;
+                lock (list) { snap = list.ToArray(); }
+                ScriptFns match = args[1].TryFunction;
+                var result = new List<ScriptValue>();
+                for (int i = 0; i < snap.Length; i++)
+                {
+                    if (ScriptBool.AsCSharp(match.Call(null, snap[i]).TryObject))
+                        result.Add(snap[i]);
+                }
                 return new ScriptValue(result);
-            });
-
-            this.AddFunction("Find", new List<FnParameter>()
+            }, "match")
+            .AddMethod("FindIndex", args =>
             {
-                new FnParameter("this"),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptFns match = (ScriptFns)args[1].Value;
-                var result = AsCSharp(_this).Find(x =>
+                var list = AsCSharp(args[0].TryObject);
+                ScriptValue[] snap;
+                lock (list) { snap = list.ToArray(); }
+                ScriptFns match = args[1].TryFunction;
+                for (int i = 0; i < snap.Length; i++)
                 {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return result;
-            });
-
-            this.AddFunction("FindLast", new List<FnParameter>()
+                    if (ScriptBool.AsCSharp(match.Call(null, snap[i]).TryObject))
+                        return new ScriptValue(i);
+                }
+                return new ScriptValue(-1);
+            }, "match")
+            .AddMethod("FindIndex", new List<FnParameter> { new FnParameter("startIndex", BasicTypes.Int), new FnParameter("match") }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptFns match = (ScriptFns)args[1].Value;
-                var result = AsCSharp(_this).FindLast(x =>
-                {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return result;
-            });
-
-            this.AddFunction("FindAll", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptFns match = (ScriptFns)args[1].Value;
-                var result = AsCSharp(_this).FindAll(x =>
-                {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("FindIndex", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptFns match = (ScriptFns)args[1].Value;
-                var result = AsCSharp(_this).FindIndex(x =>
-                {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("FindIndex", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("startIndex", BasicTypes.Int),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
-                ScriptFns match = (ScriptFns)args[2].Value;
-                var result = AsCSharp(_this).FindIndex(startIndex, x =>
+                ScriptFns match = args[2].TryFunction;
+                lock (list)
                 {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("FindIndex", new List<FnParameter>()
+                    return new ScriptValue(list.FindIndex(startIndex, x => ScriptBool.AsCSharp(match.Call(null, x).TryObject)));
+                }
+            })
+            .AddMethod("FindIndex", new List<FnParameter> { new FnParameter("startIndex", BasicTypes.Int), new FnParameter("count", BasicTypes.Int), new FnParameter("match") }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("startIndex", BasicTypes.Int),
-                new FnParameter("count", BasicTypes.Int),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
                 int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[2].TryObject));
-                ScriptFns match = (ScriptFns)args[3].Value;
-                var result = AsCSharp(_this).FindIndex(startIndex, count, x =>
+                ScriptFns match = args[3].TryFunction;
+                lock (list)
                 {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("FindLastIndex", new List<FnParameter>()
+                    return new ScriptValue(list.FindIndex(startIndex, count, x => ScriptBool.AsCSharp(match.Call(null, x).TryObject)));
+                }
+            })
+            .AddMethod("FindLastIndex", args =>
             {
-                new FnParameter("this"),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptFns match = (ScriptFns)args[1].Value;
-                var result = AsCSharp(_this).FindLastIndex(x =>
+                var list = AsCSharp(args[0].TryObject);
+                ScriptValue[] snap;
+                lock (list) { snap = list.ToArray(); }
+                ScriptFns match = args[1].TryFunction;
+                for (int i = snap.Length - 1; i >= 0; i--)
                 {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("FindLastIndex", new List<FnParameter>()
+                    if (ScriptBool.AsCSharp(match.Call(null, snap[i]).TryObject))
+                        return new ScriptValue(i);
+                }
+                return new ScriptValue(-1);
+            }, "match")
+            .AddMethod("FindLastIndex", new List<FnParameter> { new FnParameter("startIndex", BasicTypes.Int), new FnParameter("match") }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("startIndex", BasicTypes.Int),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
-                ScriptFns match = (ScriptFns)args[2].Value;
-                var result = AsCSharp(_this).FindLastIndex(startIndex, x =>
+                ScriptFns match = args[2].TryFunction;
+                lock (list)
                 {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("FindLastIndex", new List<FnParameter>()
+                    return new ScriptValue(list.FindLastIndex(startIndex, x => ScriptBool.AsCSharp(match.Call(null, x).TryObject)));
+                }
+            })
+            .AddMethod("FindLastIndex", new List<FnParameter> { new FnParameter("startIndex", BasicTypes.Int), new FnParameter("count", BasicTypes.Int), new FnParameter("match") }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("startIndex", BasicTypes.Int),
-                new FnParameter("count", BasicTypes.Int),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
                 int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[2].TryObject));
-                ScriptFns match = (ScriptFns)args[3].Value;
-                var result = AsCSharp(_this).FindLastIndex(startIndex, count, x =>
+                ScriptFns match = args[3].TryFunction;
+                lock (list)
                 {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("ForEach", new List<FnParameter>()
+                    return new ScriptValue(list.FindLastIndex(startIndex, count, x => ScriptBool.AsCSharp(match.Call(null, x).TryObject)));
+                }
+            })
+            .AddMethod("ForEach", args =>
             {
-                new FnParameter("this"),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptFns action = (ScriptFns)args[1].Value;
-                AsCSharp(_this).ForEach(x =>
-                {
-                    ScriptObject result = (ScriptObject)action.Call(null, x).Value;
-                });
+                var list = AsCSharp(args[0].TryObject);
+                ScriptValue[] snap;
+                lock (list) { snap = list.ToArray(); }
+                ScriptFns action = args[1].TryFunction;
+                for (int i = 0; i < snap.Length; i++)
+                    action.Call(null, snap[i]);
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("GetRange", new List<FnParameter>()
+            }, "match")
+            .AddMethod("GetRange", new List<FnParameter> { new FnParameter("index", BasicTypes.Int), new FnParameter("count", BasicTypes.Int) }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("index", BasicTypes.Int),
-                new FnParameter("count", BasicTypes.Int),
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
                 int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[2].TryObject));
-                var result = AsCSharp(_this).GetRange(startIndex, count);
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("IndexOf", new List<FnParameter>()
+                lock (list) { return new ScriptValue(list.GetRange(startIndex, count)); }
+            })
+            .AddMethod("IndexOf", new List<FnParameter>
             {
-                new FnParameter("this"),
                 new FnParameter("item"),
                 new FnParameter("index", BasicTypes.Int, new ScriptValue(0)),
-                new FnParameter("count", BasicTypes.Int, ScriptValue.Null),
+                new FnParameter("count", BasicTypes.Int, new ScriptValue())
             }, args =>
             {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 ScriptValue item = args[1];
                 int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[2].TryObject));
-                if (args[3].IsNull)
+                lock (list)
                 {
-                    return new ScriptValue(AsCSharp(_this).IndexOf(item, startIndex));
+                    if (args[3].IsNull)
+                        return new ScriptValue(list.IndexOf(item, startIndex));
+                    int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[3].TryObject));
+                    return new ScriptValue(list.IndexOf(item, startIndex, count));
                 }
-                int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[3].TryObject));
-                var result = AsCSharp(_this).IndexOf(item, startIndex, count);
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("LastIndexOf", new List<FnParameter>()
+            })
+            .AddMethod("LastIndexOf", new List<FnParameter>
             {
-                new FnParameter("this"),
                 new FnParameter("item"),
                 new FnParameter("index", BasicTypes.Int, new ScriptValue(0)),
-                new FnParameter("count", BasicTypes.Int, ScriptValue.Null),
+                new FnParameter("count", BasicTypes.Int, new ScriptValue())
             }, args =>
             {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 ScriptValue item = args[1];
                 int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[2].TryObject));
-                if (args[3].IsNull)
+                lock (list)
                 {
-                    return new ScriptValue(AsCSharp(_this).LastIndexOf(item, startIndex));
+                    if (args[3].IsNull)
+                        return new ScriptValue(list.LastIndexOf(item, startIndex));
+                    int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[3].TryObject));
+                    return new ScriptValue(list.LastIndexOf(item, startIndex, count));
                 }
-                int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[3].TryObject));
-                var result = AsCSharp(_this).LastIndexOf(item, startIndex, count);
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("Insert", new List<FnParameter>()
+            })
+            .AddMethod("Insert", new List<FnParameter> { new FnParameter("index", BasicTypes.Int), new FnParameter("item") }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("index", BasicTypes.Int),
-                new FnParameter("item")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 int index = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
-                ScriptValue item = args[2];
-                AsCSharp(_this).Insert(index, item);
+                lock (list) { list.Insert(index, args[2]); }
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("InsertRange", new List<FnParameter>()
+            })
+            .AddMethod("InsertRange", new List<FnParameter> { new FnParameter("index", BasicTypes.Int), new FnParameter("collection", BasicTypes.List) }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("index", BasicTypes.Int),
-                new FnParameter("collection", BasicTypes.List)
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 int index = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
                 ScriptIterable.TryGetIterable(args[2].TryObject, out var collection);
-                AsCSharp(_this).InsertRange(index, collection);
+                var items = collection.ToArray();
+                lock (list) { list.InsertRange(index, items); }
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("Remove", new List<FnParameter>()
+            })
+            .AddMethod("Remove", args =>
             {
-                new FnParameter("this"),
-                new FnParameter("item")
-            }, args =>
+                var list = AsCSharp(args[0].TryObject);
+                lock (list) { return new ScriptValue(list.Remove(args[1])); }
+            }, "item")
+            .AddMethod("RemoveAll", args =>
             {
-                ScriptObject _this = args[0].TryObject;
-                ScriptValue item = args[1];
-                return new ScriptValue(AsCSharp(_this).Remove(item));
-            });
-
-            this.AddFunction("RemoveAll", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptFns match = (ScriptFns)args[1].Value;
-                var result = AsCSharp(_this).RemoveAll(x =>
+                var list = AsCSharp(args[0].TryObject);
+                ScriptFns match = args[1].TryFunction;
+                lock (list)
                 {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return new ScriptValue(result);
-            });
-
-            this.AddFunction("RemoveAt", new List<FnParameter>()
+                    return new ScriptValue(list.RemoveAll(x => ScriptBool.AsCSharp(match.Call(null, x).TryObject)));
+                }
+            }, "match")
+            .AddMethod("RemoveAt", new List<FnParameter> { new FnParameter("index", BasicTypes.Int) }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("index", BasicTypes.Int),
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 int index = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
-                AsCSharp(_this).RemoveAt(index);
+                lock (list) { list.RemoveAt(index); }
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("RemoveRange", new List<FnParameter>()
+            })
+            .AddMethod("RemoveRange", new List<FnParameter> { new FnParameter("index", BasicTypes.Int), new FnParameter("count", BasicTypes.Int) }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("index", BasicTypes.Int),
-                new FnParameter("count", BasicTypes.Int),
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 int index = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
                 int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[2].TryObject));
-                AsCSharp(_this).RemoveRange(index, count);
+                lock (list) { list.RemoveRange(index, count); }
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("Reverse", new List<FnParameter>()
+            })
+            .AddMethod("Reverse", new List<FnParameter> { new FnParameter("index", BasicTypes.Int), new FnParameter("count", BasicTypes.Int) }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("index", BasicTypes.Int),
-                new FnParameter("count", BasicTypes.Int),
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var list = AsCSharp(args[0].TryObject);
                 int index = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
                 int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[2].TryObject));
-                AsCSharp(_this).Reverse(index, count);
+                lock (list) { list.Reverse(index, count); }
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("Reverse", new List<FnParameter>()
+            })
+            .AddMethod("Reverse", args =>
             {
-                new FnParameter("this"),
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                AsCSharp(_this).Reverse();
+                var list = AsCSharp(args[0].TryObject);
+                lock (list) { list.Reverse(); }
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("TrimExcess", new List<FnParameter>()
+            })
+            .AddMethod("TrimExcess", args =>
             {
-                new FnParameter("this"),
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                AsCSharp(_this).TrimExcess();
+                var list = AsCSharp(args[0].TryObject);
+                lock (list) { list.TrimExcess(); }
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("TrueForAll", new List<FnParameter>()
+            })
+            .AddMethod("TrueForAll", args =>
             {
-                new FnParameter("this"),
-                new FnParameter("match")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptFns match = (ScriptFns)args[1].Value;
-                var result = AsCSharp(_this).TrueForAll(x =>
+                var list = AsCSharp(args[0].TryObject);
+                ScriptValue[] snap;
+                lock (list) { snap = list.ToArray(); }
+                ScriptFns match = args[1].TryFunction;
+                for (int i = 0; i < snap.Length; i++)
                 {
-                    ScriptObject matchResult = (ScriptObject)match.Call(null, x).Value;
-                    return ScriptBool.AsCSharp(matchResult);
-                });
-                return new ScriptValue(result);
-            });
+                    if (!ScriptBool.AsCSharp(match.Call(null, snap[i]).TryObject))
+                        return new ScriptValue(false);
+                }
+                return new ScriptValue(true);
+            }, "match");
 
-            ScriptFns defaultSortFns = new ScriptFns("");
-            defaultSortFns.Fns.Add(new ScriptFn(
-                new List<FnParameter> { new FnParameter("this"), new FnParameter("left"), new FnParameter("right") }, null,
-            args =>
+            ScriptFns defaultSortFns = ScriptFns.Create("", args =>
             {
                 if (ScriptBool.AsCSharp(ScriptValue.Less(args[0], args[1]).TryObject))
                     return new ScriptValue(-1);
                 else if (args[0].Equals(args[1]))
                     return new ScriptValue(0);
                 return new ScriptValue(1);
-            }, true, AccessibilityLevel.Public));
+            }, "left", "right");
 
-            this.AddFunction("Sort", new List<FnParameter>()
+            this.AddMethod("Sort", new List<FnParameter>
             {
-                new FnParameter("this"),
                 new FnParameter("compareFn", defaultValue: new ScriptValue(defaultSortFns))
             }, args =>
             {
-                ScriptObject _this = args[0].TryObject;
-                ScriptFns fns = (ScriptFns)args[1].Value;
-                AsCSharp(_this).Sort((x, y) =>
+                var list = AsCSharp(args[0].TryObject);
+                ScriptFns fns = args[1].TryFunction;
+                lock (list)
                 {
-                    ScriptObject compare = (ScriptObject)fns.Call(null, x, y).Value;
-                    return ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(compare));
-                });
+                    list.Sort((x, y) =>
+                    {
+                        ScriptObject compare = fns.Call(null, x, y).TryObject;
+                        return ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(compare));
+                    });
+                }
                 return ScriptValue.Null;
-            }); 
-
-            this.AddFunction(GET_INDEXER, new List<FnParameter> { new FnParameter("this"), new FnParameter("indexes", BasicTypes.List) }, args =>
+            })
+            .AddMethod(GET_INDEXER, new List<FnParameter> { new FnParameter("indexes", BasicTypes.List) }, args =>
             {
-                ScriptObject _this = args[0].TryObject;
-                List<ScriptValue> listValue = AsCSharp(_this);
-
-                List<ScriptValue> indexes = ScriptList.AsCSharp(args[1].TryObject);
+                List<ScriptValue> listValue = AsCSharp(args[0].TryObject);
+                List<ScriptValue> indexes = AsCSharp(args[1].TryObject);
                 if (indexes.Count > 1)
                     throw new ArgumentException("Only 1 indexer is allowed for List");
 
@@ -515,22 +370,24 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 if (indexObj?.ClassType == BasicTypes.Slice)
                 {
                     var slice = ScriptSlice.AsCSharp(indexObj);
-                    return new ScriptValue(ScriptIterable.Slice(AsCSharp(_this), slice.Start, slice.End, slice.Step));
+                    ScriptValue[] snap;
+                    lock (listValue) { snap = listValue.ToArray(); }
+                    return new ScriptValue(ScriptIterable.Slice(snap, slice.Start, slice.End, slice.Step));
                 }
 
                 if (indexObj?.ClassType != BasicTypes.Int)
                     throw new ArgumentException("Only int/slice is allowed for List indexer");
 
                 long index = ScriptInt.AsCSharp(indexObj);
-
-                return listValue[ScriptInt.ValidateToInt32(ScriptRange.GetModuloIndex(index, listValue.Count))];
-            });
-            this.AddFunction(SET_INDEXER, new List<FnParameter> { new FnParameter("this"), new FnParameter("indexes", BasicTypes.List), new FnParameter("value") }, args =>
+                lock (listValue)
+                {
+                    return listValue[ScriptInt.ValidateToInt32(ScriptRange.GetModuloIndex(index, listValue.Count))];
+                }
+            })
+            .AddMethod(SET_INDEXER, new List<FnParameter> { new FnParameter("indexes", BasicTypes.List), new FnParameter("value") }, args =>
             {
-                ScriptObject _this = args[0].TryObject;
-                List<ScriptValue> listValue = AsCSharp(_this);
-
-                List<ScriptValue> indexes = ScriptList.AsCSharp(args[1].TryObject);
+                List<ScriptValue> listValue = AsCSharp(args[0].TryObject);
+                List<ScriptValue> indexes = AsCSharp(args[1].TryObject);
                 if (indexes.Count > 1)
                     throw new ArgumentException("Only 1 indexer is allowed for List");
 
@@ -539,91 +396,46 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                     throw new ArgumentException("Only int is allowed for List indexer");
 
                 long index = ScriptInt.AsCSharp(indexObj);
-
-                listValue[ScriptInt.ValidateToInt32(ScriptRange.GetModuloIndex(index, listValue.Count))] = args[2];
-
+                lock (listValue)
+                {
+                    listValue[ScriptInt.ValidateToInt32(ScriptRange.GetModuloIndex(index, listValue.Count))] = args[2];
+                }
                 return ScriptValue.Null;
-            });
+            })
+            .AddMethod(TO_STR, args => new ScriptValue(ToStr(args[0].TryObject, null)));
 
-            this.AddFunction(TO_STR, new List<FnParameter>()
-            {
-                new FnParameter("this")
-            }, args =>
-            {
-                ScriptObject _this = (ScriptObject)args[0].Value;
-                return new ScriptValue(ToStr(_this, null));
-            });
-        }
-
-        private void InitializeOperators()
-        {
-            this.AddFunction(OPEARTOR_ADD, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
+            this.AddOperator("+", args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
-                ScriptObject resultObject = null;
-                if (_other == null)
+                if (_other != null && ScriptIterable.TryGetIterable(_other, out var otherIter))
                 {
-
+                    var list = AsCSharp(_this);
+                    ScriptValue[] snap;
+                    lock (list) { snap = list.ToArray(); }
+                    return new ScriptValue(BasicTypes.List.Create(snap.Concat(otherIter).ToList()));
                 }
-                else if (ScriptIterable.TryGetIterable(_other, out var otherIter))
-                {
-                    resultObject = BasicTypes.List.Create(AsCSharp(_this).Concat(otherIter).ToList());
-                }
-
-                if (resultObject == null)
-                    throw new Exception($"{_this} && {_other} is not defined");
-                return new ScriptValue(resultObject);
-            });
-            this.AddFunction(OPEARTOR_MULTIPLY, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
+                throw new Exceptions.ScriptTypeMismatchException($"{_this} + {_other} is not defined");
+            }, "other")
+            .AddOperator("*", args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
-                ScriptObject resultObject = null;
-                if (_other == null)
-                {
-
-                }
-                else if (_other.IsTypeOrSubOf(BasicTypes.Int))
+                if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Int))
                 {
                     long value = ScriptInt.AsCSharp(_other);
                     List<ScriptValue> leftList = AsCSharp(_this);
-                    List<ScriptValue> result = new List<ScriptValue>(ScriptInt.ValidateToInt32(leftList.Count * value));
+                    ScriptValue[] snap;
+                    lock (leftList) { snap = leftList.ToArray(); }
+                    List<ScriptValue> result = new List<ScriptValue>(ScriptInt.ValidateToInt32(snap.Length * value));
                     for (long i = 0; i < value; i++)
-                    {
-                        result.AddRange(leftList);
-                    }
-                    resultObject = BasicTypes.List.Create(result.ToList());
+                        result.AddRange(snap);
+                    return new ScriptValue(BasicTypes.List.Create(result));
                 }
-
-                if (resultObject == null)
-                    throw new Exception($"{_this} && {_other} is not defined");
-                return new ScriptValue(resultObject);
-            });
-            this.AddFunction(OPEARTOR_EQUALS, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
-            {
-                return new ScriptValue(OperatorEquals(args[0], args[1]));
-            });
-            this.AddFunction(OPEARTOR_NOT_EQUALS, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
-            {
-                return new ScriptValue(!OperatorEquals(args[0], args[1]));
-            });
+                throw new Exceptions.ScriptTypeMismatchException($"{_this} * {_other} is not defined");
+            }, "other")
+            .AddOperator("==", args => new ScriptValue(OperatorEquals(args[0], args[1])), "other")
+            .AddOperator("!=", args => new ScriptValue(!OperatorEquals(args[0], args[1])), "other");
         }
 
         public override ScriptObject Create() => new ScriptObject(this, new List<ScriptValue>());
@@ -633,21 +445,25 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         {
             ScriptObject _this = value1.TryObject;
             ScriptObject _other = value2.TryObject;
-            if (_other.IsTypeOrSubOf(BasicTypes.List))
+            if (_other != null && _other.IsTypeOrSubOf(BasicTypes.List))
             {
                 if (object.ReferenceEquals(_this, _other))
                     return true;
 
                 var a = AsCSharp(_this);
                 var b = AsCSharp(_other);
-                if (a.Equals(b))
+                if (object.ReferenceEquals(a, b))
                     return true;
-                if (a.Count != b.Count)
+
+                ScriptValue[] snapA, snapB;
+                lock (a) { snapA = a.ToArray(); }
+                lock (b) { snapB = b.ToArray(); }
+                if (snapA.Length != snapB.Length)
                     return false;
 
-                for (int i = 0; i < a.Count; i++)
+                for (int i = 0; i < snapA.Length; i++)
                 {
-                    if (ScriptBool.AsCSharp(ScriptValue.NotEquals(a[i], b[i]).TryObject))
+                    if (ScriptBool.AsCSharp(ScriptValue.NotEquals(snapA[i], snapB[i]).TryObject))
                         return false;
                 }
                 return true;
@@ -657,23 +473,28 @@ namespace HanabiLangLib.Interprets.ScriptTypes
 
         public static string ToStr(ScriptObject _this, string indent = null)
         {
-            return ToStr(_this, indent, 0, new HashSet<ScriptValue>(new HashSet<ScriptValue>(ReferenceEqualityComparer.Instance)));
+            return ToStr(_this, indent, 0, new HashSet<ScriptValue>(ReferenceEqualityComparer.Instance));
         }
 
         public static string ToStr(ScriptObject _this, string indent, int level, HashSet<ScriptValue> visited)
         {
             var list = AsCSharp(_this);
-            StringBuilder result = new StringBuilder();
-            if (list.Count <= 0)
-                return "[]";
+            ScriptValue[] snapshot;
+            lock (list)
+            {
+                if (list.Count <= 0)
+                    return "[]";
+                snapshot = list.ToArray();
+            }
 
+            StringBuilder result = new StringBuilder();
             result.Append('[');
             if (indent != null)
                 result.AppendLine();
 
-            int count = 0;
-            foreach (var item in AsCSharp(_this))
+            for (int i = 0; i < snapshot.Length; i++)
             {
+                var item = snapshot[i];
                 var _object = item.TryObject;
                 if (visited.Contains(item))
                 {
@@ -693,8 +514,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                     visited.Remove(item);
                 }
 
-                count++;
-                if (count < list.Count)
+                if (i + 1 < snapshot.Length)
                     result.Append(", ");
                 if (indent != null)
                     result.AppendLine();

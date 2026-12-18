@@ -33,12 +33,12 @@ dotnet run --project Source/HanabiLang/HanabiLang.csproj -c Release -- path/to/s
 - `float` (64-bit IEEE 754 floating-point)
 - `decimal` (high-precision decimal via `import "decimal"`)
 - `bool` (`true` / `false`)
-- `str` (UTF-16 string; supports `@"..."` verbatim, `$"..."` interpolated, and `@$"..."` verbatim interpolated strings)
+- `str` (UTF-16 string; supports `@"..."` verbatim, `$"..."` interpolated, `@$"..."` verbatim interpolated, `"""..."""` / `'''...'''` raw strings with 3+ quotes, and `$"""..."""` / `$$"""..."""` interpolated raw strings)
 - `null`
 
 ### Collection & Built-in Types
 - `List` (e.g. `[1, 2, 3]`)
-- `Dict` (e.g. `{ "a": 1, "b": 2 }` or JavaScript-style temp object `{ a: 1, b: 2 }`)
+- `Dict` (e.g. `{ "a": 1, "b": 2 }` or `{ a: 1, b: 2 }`)
 - `range(stop)` / `range(start, stop, step)`
 - `slice` (via `arr[start:stop:step]`)
 - `Iterable` & `Grouping`
@@ -108,11 +108,13 @@ fn Pair(a, b) {
 }
 let x, y = Pair(10, 20);
 
-// Lambda functions
-const Mul = (a, b) => a * b;
-const BlockFn = (a: int, b: int) => {
-    return a + b;
-};
+// Async functions & lambdas
+async fn FetchValue(x) {
+    await Task.Delay(10);
+    return x * 2;
+}
+const addAsync = async (a, b) => (await FetchValue(a)) + b;
+const results = await Task.WhenAll([FetchValue(3), addAsync(4, 1)]);
 ```
 
 ---
@@ -139,7 +141,7 @@ while n < 3 {
     n++;
 }
 
-// Pattern Matching (Python-style logic with {} blocks)
+// Pattern Matching
 match value {
     case 0 {
         println("zero");
@@ -174,7 +176,7 @@ match value {
 
 - **Arithmetic:** `+`, `-`, `*`, `/`, `%`, `**` (power), `++`, `--`, `+=`, `-=`, `*=`, `/=`, `%=`
 - **Bitwise & Shift:** `&`, `|`, `^`, `~`, `<<`, `>>`
-- **Comparison & Identity:** `==`, `!=`, `<`, `<=`, `>`, `>=`, `is`, `is not`
+- **Comparison & Identity:** `==`, `!=` (value equality), `is`, `is not` (reference identity), `<`, `<=`, `>`, `>=`
 - **Logical:** `&&`, `||`, `!` (with short-circuit evaluation)
 - **Null-handling:** `??` (null-coalescing), `?.`, `?()`, `?[]` (null-conditional)
 - **Ternary:** `cond ? a : b`
@@ -256,6 +258,12 @@ const items = range(25, 50)
     .Select((val, idx) => $"{idx}: {val}")
     .ToList();
 
+// Import C# types & assemblies via CsLib
+import "CsLib"
+const StringBuilder = CsLib.LoadType("System.Text.StringBuilder");
+const sb = StringBuilder();
+sb.Append("Hello from C#!");
+
 // GroupBy, Join, Aggregate, OrderBy/ThenBy, TakeWhile/SkipWhile, etc.
 const groups = [1, 2, 3, 4].GroupBy(x => x % 2).ToList();
 const total = [1, 2, 3, 4].Aggregate((a, b) => a + b);
@@ -266,6 +274,21 @@ import "TimeSpan"
 const now = DateTime.Now;
 const tomorrow = now + TimeSpan.FromDays(1);
 const diff = tomorrow - now; // TimeSpan (24 hours)
+
+// File, Path, Math & Thread
+import "File"
+import "Path"
+import "Math"
+import "Thread"
+
+const dir = Path.ScriptDirectory;
+const filePath = Path.Combine(dir, "example.txt");
+await File.WriteAllTextAsync(filePath, $"PI = {Math.PI}");
+const content = await File.ReadAllTextAsync(filePath);
+
+const th = Thread(() => Thread.Sleep(10));
+th.Start();
+th.Join();
 ```
 
 ---

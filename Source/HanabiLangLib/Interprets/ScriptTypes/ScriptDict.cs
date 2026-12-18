@@ -1,13 +1,8 @@
 ﻿using HanabiLangLib.Interprets.Json5Converter;
-using HanabiLangLib.Parses;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Numerics;
 using System.Text;
-using System.Threading.Tasks;
-using System.Xml.Linq;
 
 namespace HanabiLangLib.Interprets.ScriptTypes
 {
@@ -16,105 +11,73 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public ScriptDict() :
             base("Dict", new List<ScriptClass> { BasicTypes.Iterable }, isStatic: false)
         {
-            this.InitializeOperators();
-
-            this.AddFunction(OBJECT_INITIALZATION, new List<FnParameter>()
+            this.AddConstructor(args =>
             {
-                new FnParameter("this"),
-            }, args =>
-            {
-                ScriptObject _this = (ScriptObject)args[0].Value;
-                _this.BuildInObject = new Dictionary<ScriptValue, ScriptValue>();
+                args[0].TryObject.BuildInObject = new Dictionary<ScriptValue, ScriptValue>();
                 return ScriptValue.Null;
             });
 
-            AddVariable("Length", args =>
+            this.AddProperty("Length", o =>
             {
-                ScriptObject _this = (ScriptObject)args[0].Value;
-                return new ScriptValue(AsCSharp(_this).Count);
-            }, null, false, null);
+                var dict = AsCSharp(o);
+                lock (dict) { return new ScriptValue(dict.Count); }
+            })
+            .AddProperty(GET_ITERABLE, o =>
+            {
+                var dict = AsCSharp(o);
+                KeyValuePair<ScriptValue, ScriptValue>[] snapshot;
+                lock (dict) { snapshot = dict.ToArray(); }
+                return new ScriptValue(BasicTypes.Iterable.Create(snapshot.Select(kv => new ScriptValue(BasicTypes.KeyValuePair.Create(kv)))));
+            })
+            .AddProperty("Keys", o =>
+            {
+                var dict = AsCSharp(o);
+                lock (dict) { return new ScriptValue(dict.Keys.ToList()); }
+            })
+            .AddProperty("Values", o =>
+            {
+                var dict = AsCSharp(o);
+                lock (dict) { return new ScriptValue(dict.Values.ToList()); }
+            });
 
-            AddVariable(GET_ITERABLE, args =>
+            this.AddMethod("Clear", args =>
             {
-                ScriptObject _this = (ScriptObject)args[0].Value;
-                var result = BasicTypes.Iterable.Create(AsCSharp(_this).Select(kv => new ScriptValue(BasicTypes.KeyValuePair.Create(kv))));
-                return new ScriptValue(result);
-            }, null, false, null);
-
-            AddVariable("Keys", args =>
-            {
-                ScriptObject _this = (ScriptObject)args[0].Value;
-                return new ScriptValue(AsCSharp(_this).Keys.ToList());
-            }, null, false, null);
-
-            AddVariable("Values", args =>
-            {
-                ScriptObject _this = (ScriptObject)args[0].Value;
-                return new ScriptValue(AsCSharp(_this).Values.ToList());
-            }, null, false, null);
-
-            this.AddFunction("Clear", new List<FnParameter>() { new FnParameter("this") }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                AsCSharp(_this).Clear();
+                var dict = AsCSharp(args[0].TryObject);
+                lock (dict) { dict.Clear(); }
                 return ScriptValue.Null;
-            });
-
-            this.AddFunction("ContainsKey", new List<FnParameter>()
+            })
+            .AddMethod("ContainsKey", args =>
             {
-                new FnParameter("this"),
-                new FnParameter("key")
-            }, args =>
+                var dict = AsCSharp(args[0].TryObject);
+                lock (dict) { return new ScriptValue(dict.ContainsKey(args[1])); }
+            }, "key")
+            .AddMethod("ContainsValue", args =>
             {
-                ScriptObject _this = args[0].TryObject;
-                ScriptValue key = args[1];
-                return new ScriptValue(AsCSharp(_this).ContainsKey(key));
-            });
-
-            this.AddFunction("ContainsValue", new List<FnParameter>()
+                var dict = AsCSharp(args[0].TryObject);
+                lock (dict) { return new ScriptValue(dict.ContainsValue(args[1])); }
+            }, "value")
+            .AddMethod("Remove", args =>
             {
-                new FnParameter("this"),
-                new FnParameter("value")
-            }, args =>
+                var dict = AsCSharp(args[0].TryObject);
+                lock (dict) { return new ScriptValue(dict.Remove(args[1])); }
+            }, "key")
+            .AddMethod("GetValue", args =>
             {
-                ScriptObject _this = args[0].TryObject;
-                ScriptValue value = args[1];
-                return new ScriptValue(AsCSharp(_this).ContainsValue(value));
-            });
-
-            this.AddFunction("Remove", new List<FnParameter>()
+                var dict = AsCSharp(args[0].TryObject);
+                lock (dict)
+                {
+                    if (dict.TryGetValue(args[1], out var value))
+                        return value;
+                    return ScriptValue.Null;
+                }
+            }, "key")
+            .AddMethod("ToObject", args =>
             {
-                new FnParameter("this"),
-                new FnParameter("key")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptValue key = args[1];
-                return new ScriptValue(AsCSharp(_this).Remove(key));
-            });
-
-            this.AddFunction("GetValue", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("key")
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                ScriptValue key = args[1];
-                var dict = AsCSharp(_this);
-                if (dict.TryGetValue(key, out var value))
-                    return value;
-                return ScriptValue.Null;
-            });
-
-            this.AddFunction("ToObject", new List<FnParameter>()
-            {
-                new FnParameter("this"),
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
+                var dict = AsCSharp(args[0].TryObject);
+                KeyValuePair<ScriptValue, ScriptValue>[] snapshot;
+                lock (dict) { snapshot = dict.ToArray(); }
                 ScriptObject obj = BasicTypes.ObjectClass.Create();
-                foreach (var kv in AsCSharp(_this))
+                foreach (var kv in snapshot)
                 {
                     if (kv.Key.TryObject?.ClassType == BasicTypes.Str)
                     {
@@ -123,58 +86,31 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                     }
                 }
                 return new ScriptValue(obj);
-            });
-
-            this.AddFunction(GET_INDEXER, new List<FnParameter> { new FnParameter("this"), new FnParameter("key", BasicTypes.List) }, args =>
+            })
+            .AddMethod(GET_INDEXER, new List<FnParameter> { new FnParameter("key", BasicTypes.List) }, args =>
             {
-                ScriptObject _this = args[0].TryObject;
+                var dict = AsCSharp(args[0].TryObject);
                 List<ScriptValue> indexes = ScriptList.AsCSharp(args[1].TryObject);
                 if (indexes.Count > 1)
                     throw new ArgumentException("Only 1 indexer is allowed for Dict");
-                ScriptValue key = indexes[0];
-
-                return AsCSharp(_this)[key];
-            });
-            this.AddFunction(SET_INDEXER, new List<FnParameter> { new FnParameter("this"), new FnParameter("key", BasicTypes.List), new FnParameter("value") }, args =>
+                lock (dict) { return dict[indexes[0]]; }
+            })
+            .AddMethod(SET_INDEXER, new List<FnParameter> { new FnParameter("key", BasicTypes.List), new FnParameter("value") }, args =>
             {
-                ScriptObject _this = args[0].TryObject;
+                var dict = AsCSharp(args[0].TryObject);
                 List<ScriptValue> indexes = ScriptList.AsCSharp(args[1].TryObject);
                 if (indexes.Count > 1)
                     throw new ArgumentException("Only 1 indexer is allowed for Dict");
-                ScriptValue key = indexes[0];
-
-                AsCSharp(_this)[key] = args[2];
+                lock (dict) { dict[indexes[0]] = args[2]; }
                 return ScriptValue.Null;
+            })
+            .AddMethod(TO_STR, args =>
+            {
+                return new ScriptValue(BasicTypes.Str.Create(ToStr(args[0].TryObject, null)));
             });
 
-            this.AddFunction(TO_STR, new List<FnParameter>()
-            {
-                new FnParameter("this")
-            }, args =>
-            {
-                ScriptObject _this = (ScriptObject)args[0].Value;
-                return new ScriptValue(BasicTypes.Str.Create(ToStr(_this, null)));
-            });
-        }
-
-        private void InitializeOperators()
-        {
-            this.AddFunction(OPEARTOR_EQUALS, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
-            {
-                return new ScriptValue(OperatorEquals(args[0], args[1]));
-            });
-            this.AddFunction(OPEARTOR_NOT_EQUALS, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
-            {
-                return new ScriptValue(!OperatorEquals(args[0], args[1]));
-            });
+            this.AddOperator("==", args => new ScriptValue(OperatorEquals(args[0], args[1])), "other")
+                .AddOperator("!=", args => new ScriptValue(!OperatorEquals(args[0], args[1])), "other");
         }
 
         public override ScriptObject Create() => new ScriptObject(this, new Dictionary<ScriptValue, ScriptValue>());
@@ -184,38 +120,49 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         {
             ScriptObject _this = value1.TryObject;
             ScriptObject _other = value2.TryObject;
-            if (_other.IsTypeOrSubOf(BasicTypes.Dict))
+            if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Dict))
             {
-                var a = AsCSharp(_this);
-                var b = AsCSharp(_other);
-
-                if (a.Equals(b))
+                if (object.ReferenceEquals(_this, _other))
                     return true;
 
-                if (a.Count != b.Count)
-                    return false;
+                var a = AsCSharp(_this);
+                var b = AsCSharp(_other);
+                if (object.ReferenceEquals(a, b))
+                    return true;
 
-                foreach (var (l, r) in a.Zip(b, (l, r) => (l, r)))
+                KeyValuePair<ScriptValue, ScriptValue>[] snapA;
+                lock (a) { snapA = a.ToArray(); }
+                lock (b)
                 {
-                    if (ScriptBool.AsCSharp(ScriptValue.NotEquals(l.Key, r.Key).TryObject) ||
-                        ScriptBool.AsCSharp(ScriptValue.NotEquals(l.Value, r.Value).TryObject))
+                    if (snapA.Length != b.Count)
                         return false;
+                    foreach (var kv in snapA)
+                    {
+                        if (!b.TryGetValue(kv.Key, out var bVal) ||
+                            ScriptBool.AsCSharp(ScriptValue.NotEquals(kv.Value, bVal).TryObject))
+                            return false;
+                    }
+                    return true;
                 }
-                return true;
             }
             return false;
         }
 
         public static string ToStr(ScriptObject _this, string indent = null)
         {
-            return ToStr(_this, indent, 0, new HashSet<ScriptValue>(new HashSet<ScriptValue>(ReferenceEqualityComparer.Instance)));
+            return ToStr(_this, indent, 0, new HashSet<ScriptValue>(ReferenceEqualityComparer.Instance));
         }
 
         public static string ToStr(ScriptObject _this, string indent, int level, HashSet<ScriptValue> visited)
         {
             var dict = AsCSharp(_this);
-            if (dict.Count == 0)
-                return "{}";
+            KeyValuePair<ScriptValue, ScriptValue>[] snapshot;
+            lock (dict)
+            {
+                if (dict.Count == 0)
+                    return "{}";
+                snapshot = dict.ToArray();
+            }
 
             var result = new StringBuilder();
             result.Append('{');
@@ -223,7 +170,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 result.AppendLine();
 
             int count = 0;
-            foreach (var kv in dict)
+            foreach (var kv in snapshot)
             {
                 result.Append(GetIndent(indent, level + 1));
                 var keyObject = kv.Key.TryObject;
@@ -266,7 +213,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 count++;
-                if (count < dict.Count)
+                if (count < snapshot.Length)
                     result.Append(", ");
                 if (indent != null)
                     result.AppendLine();

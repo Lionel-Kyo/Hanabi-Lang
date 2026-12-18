@@ -135,7 +135,7 @@ namespace HanabiLangLib.Interprets
                         null,
                         fromCsObject.Method,
                         Expression.Convert(paramExpression, typeof(object)),
-                        Expression.Constant((Type)null)
+                        Expression.Constant(null, typeof(Type))
                         );
                     ParameterExpression returnVar = Expression.Variable(typeof(ScriptValue), $"scriptValue_{parameterCount}");
                     // ScriptValue scriptValue_{i} = FromCsObject(paramExpression);
@@ -348,7 +348,7 @@ namespace HanabiLangLib.Interprets
 
                 return Enum.ToObject(csType, ScriptInt.AsCSharp(intObject));
             }
-            else if (ImportedItems.Types.ContainsValue(obj.ClassType))
+            else if (ImportedItems.Types.Values.Contains(obj.ClassType))
             {
                 return obj.BuildInObject;
             }

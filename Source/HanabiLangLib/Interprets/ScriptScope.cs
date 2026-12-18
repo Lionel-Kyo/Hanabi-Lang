@@ -42,33 +42,46 @@ namespace HanabiLangLib.Interprets
 
         public bool TryGetValue(string name, out ScriptVariable value)
         {
-            if (this.Type is ScriptObject)
+            if (this.Type is ScriptObject scriptObject)
             {
-                ScriptObject scriptObject = (ScriptObject)this.Type;
-
-                // Check if it exists in current class
-                if (this.Variables.TryGetValue(name, out ScriptVariable interpretedVariable))
+                lock (this.Variables)
                 {
-                    value = interpretedVariable;
-                    return true;
+                    if (this.Variables.TryGetValue(name, out ScriptVariable interpretedVariable))
+                    {
+                        value = interpretedVariable;
+                        return true;
+                    }
                 }
-                else if (scriptObject.ClassType.Scope.Variables.TryGetValue(name, out interpretedVariable))
+                lock (scriptObject.ClassType.Scope.Variables)
                 {
-                    value = interpretedVariable;
-                    return true;
+                    if (scriptObject.ClassType.Scope.Variables.TryGetValue(name, out ScriptVariable interpretedVariable))
+                    {
+                        value = interpretedVariable;
+                        return true;
+                    }
                 }
-
             }
             else
             {
-                if (this.Variables.TryGetValue(name, out ScriptVariable interpretedVariable))
+                lock (this.Variables)
                 {
-                    value = interpretedVariable;
-                    return true;
+                    if (this.Variables.TryGetValue(name, out ScriptVariable interpretedVariable))
+                    {
+                        value = interpretedVariable;
+                        return true;
+                    }
                 }
             }
             value = null;
             return false;
+        }
+
+        internal void SetVariable(string name, ScriptVariable variable)
+        {
+            lock (this.Variables)
+            {
+                this.Variables[name] = variable;
+            }
         }
 
         public ScriptScope GetParentScope(Func<ScriptScope, bool> condition)
