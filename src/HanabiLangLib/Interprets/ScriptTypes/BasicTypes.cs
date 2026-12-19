@@ -87,5 +87,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public static readonly ScriptMath Math = new ScriptMath();
         public static readonly ScriptThread Thread = new ScriptThread();
         public static readonly ScriptCsLib CsLib = new ScriptCsLib();
+        public static readonly ScriptDirectory Directory = new ScriptDirectory();
+        public static readonly ScriptStopwatch Stopwatch = new ScriptStopwatch();
     }
 }

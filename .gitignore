@@ -1,12 +1,25 @@
-Source/.vs/HanabiLang/v16/*
-Source/.vs/HanabiLang/v17/*
-Source/.vs/*
+# Visual Studio user-specific files
+.vs/
+**/.vs/
+*.user
+*.suo
 
-Source/HanabiLang/bin/*
-Source/HanabiLang/obj/*
+# Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Bb]in/
+[Oo]bj/
+**/[Bb]in/
+**/[Oo]bj/
 
-Source/HanabiLangLib/bin/*
-Source/HanabiLangLib/obj/*
+# Test results & coverage
+[Tt]est[Rr]esult*/
+*.trx
+*.coverage
+*.coveragexml
 
-Source/HanabiLangTest/bin/*
-Source/HanabiLangTest/obj/*
+# NuGet & Rider/VS Code (optional)
+*.nupkg
+.idea/

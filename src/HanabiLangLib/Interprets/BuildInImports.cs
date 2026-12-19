@@ -28,6 +28,8 @@ namespace HanabiLangLib.Interprets
             Classes["Math"] = BasicTypes.Math;
             Classes["Thread"] = BasicTypes.Thread;
             Classes["CsLib"] = BasicTypes.CsLib;
+            Classes["Directory"] = BasicTypes.Directory;
+            Classes["Stopwatch"] = BasicTypes.Stopwatch;
         }
     }
 }

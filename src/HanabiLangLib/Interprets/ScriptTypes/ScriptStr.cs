@@ -16,38 +16,30 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         {
             this.InitializeOperators();
 
-            this.AddFunction(OBJECT_INITIALZATION, new List<FnParameter>() 
+            this.AddConstructor(new List<FnParameter>()
             {
-                new FnParameter("this"),
-                new FnParameter("value")
+                new FnParameter("value", (ScriptClass)null, new ScriptValue())
             }, args =>
             {
                 ScriptObject _this = args[0].TryObject;
-                if (args.Count == 2)
-                {
-                    ScriptObject value = args[1].TryObject;
-                    _this.BuildInObject = value.ToString();
-                }
+                ScriptObject value = args[1].TryObject;
+                _this.BuildInObject = value?.ToString() ?? "";
                 return ScriptValue.Null;
             });
 
-            AddVariable(GET_ITERABLE, args =>
+            this.AddProperty(GET_ITERABLE, _this =>
             {
-                string text = AsCSharp(args[0].TryObject);
+                string text = AsCSharp(_this);
                 var result = BasicTypes.Iterable.Create(text.Select(c => new ScriptValue(c)));
-                // var result = BasicTypes.Iterable.Create(RuneIterable(text));
                 return new ScriptValue(result);
-            }, null, false, null);
+            });
 
-            AddVariable("Length", args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                return new ScriptValue(AsCSharp(_this).Length);
-            }, null, false, null);
+            this.AddProperty("Length", _this => new ScriptValue(AsCSharp(_this).Length));
 
-            this.AddFunction("SubStr", new List<FnParameter>()
+            this.AddStaticField("Empty", new ScriptValue(EmptyString), isConstant: true);
+
+            this.AddMethod("SubStr", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("startIndex", BasicTypes.Int)
             }, args =>
             {
@@ -56,9 +48,8 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(AsCSharp(_this).Substring(ScriptInt.ValidateToInt32(startIndex)));
             });
 
-            this.AddFunction("SubStr", new List<FnParameter>()
+            this.AddMethod("SubStr", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("startIndex", BasicTypes.Int),
                 new FnParameter("length", BasicTypes.Int)
             }, args =>
@@ -69,9 +60,8 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(AsCSharp(_this).Substring(ScriptInt.ValidateToInt32(startIndex), ScriptInt.ValidateToInt32(length)));
             });
 
-            this.AddFunction("Contains", new List<FnParameter>()
+            this.AddMethod("Contains", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("value", BasicTypes.Str),
             }, args =>
             {
@@ -80,64 +70,69 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(AsCSharp(_this).Contains(value));
             });
 
-            this.AddFunction("IndexOf", new List<FnParameter>()
+            this.AddMethod("IndexOf", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("value", BasicTypes.Str),
                 new FnParameter("startIndex", BasicTypes.Int, new ScriptValue(0)),
-                new FnParameter("count", BasicTypes.Int, ScriptValue.Null),
+                new FnParameter("count", BasicTypes.Int, new ScriptValue()),
             }, args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 string value = AsCSharp(args[1].TryObject);
                 int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[2].TryObject));
                 if (args[3].IsNull)
-                {
                     return new ScriptValue(AsCSharp(_this).IndexOf(value, startIndex));
-                }
                 int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[3].TryObject));
                 return new ScriptValue(AsCSharp(_this).IndexOf(value, startIndex, count));
             });
 
-            this.AddFunction("LastIndexOf", new List<FnParameter>()
+            this.AddMethod("LastIndexOf", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("value", BasicTypes.Str),
-                new FnParameter("startIndex", BasicTypes.Int, new ScriptValue(0)),
-                new FnParameter("count", BasicTypes.Int, ScriptValue.Null),
+                new FnParameter("startIndex", BasicTypes.Int, new ScriptValue()),
+                new FnParameter("count", BasicTypes.Int, new ScriptValue()),
             }, args =>
             {
                 ScriptObject _this = args[0].TryObject;
+                string text = AsCSharp(_this);
                 string value = AsCSharp(args[1].TryObject);
+                if (args[2].IsNull)
+                    return new ScriptValue(text.LastIndexOf(value));
                 int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[2].TryObject));
                 if (args[3].IsNull)
-                {
-                    return new ScriptValue(AsCSharp(_this).LastIndexOf(value, startIndex));
-                }
+                    return new ScriptValue(text.LastIndexOf(value, startIndex));
                 int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[3].TryObject));
-                return new ScriptValue(AsCSharp(_this).LastIndexOf(value, startIndex, count));
+                return new ScriptValue(text.LastIndexOf(value, startIndex, count));
             });
 
-            this.AddFunction("Remove", new List<FnParameter>()
+            this.AddMethod("Remove", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("startIndex", BasicTypes.Int),
-                new FnParameter("count", BasicTypes.Int, ScriptValue.Null),
+                new FnParameter("count", BasicTypes.Int, new ScriptValue()),
             }, args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
                 if (args[2].IsNull)
-                {
                     return new ScriptValue(AsCSharp(_this).Remove(startIndex));
-                }
                 int count = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[2].TryObject));
                 return new ScriptValue(AsCSharp(_this).Remove(startIndex, count));
             });
 
-            this.AddFunction("Replace", new List<FnParameter>()
+            this.AddMethod("Insert", new List<FnParameter>()
             {
-                new FnParameter("this"),
+                new FnParameter("startIndex", BasicTypes.Int),
+                new FnParameter("value", BasicTypes.Str),
+            }, args =>
+            {
+                ScriptObject _this = args[0].TryObject;
+                int startIndex = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
+                string value = AsCSharp(args[2].TryObject);
+                return new ScriptValue(AsCSharp(_this).Insert(startIndex, value));
+            });
+
+            this.AddMethod("Replace", new List<FnParameter>()
+            {
                 new FnParameter("oldValue", BasicTypes.Str),
                 new FnParameter("newValue", BasicTypes.Str),
             }, args =>
@@ -148,22 +143,20 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(AsCSharp(_this).Replace(oldValue, newValue));
             });
 
-            this.AddFunction("Split", new List<FnParameter>()
+            this.AddMethod("Split", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("separator", BasicTypes.Str, null, true),
             }, args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject separators = args[1].TryObject;
                 string[] separator = ScriptList.AsCSharp(separators).Select(v => AsCSharp(v.TryObject)).ToArray();
-                List<ScriptValue> result = AsCSharp(_this).Split(separator, StringSplitOptions.None).Select(s =>  new ScriptValue(s)).ToList();
+                List<ScriptValue> result = AsCSharp(_this).Split(separator, StringSplitOptions.None).Select(s => new ScriptValue(s)).ToList();
                 return new ScriptValue(result);
             });
 
-            this.AddFunction("StartsWith", new List<FnParameter>()
+            this.AddMethod("StartsWith", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("value", BasicTypes.Str),
             }, args =>
             {
@@ -172,9 +165,8 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(AsCSharp(_this).StartsWith(value));
             });
 
-            this.AddFunction("EndsWith", new List<FnParameter>()
+            this.AddMethod("EndsWith", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("value", BasicTypes.Str),
             }, args =>
             {
@@ -183,23 +175,20 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(AsCSharp(_this).EndsWith(value));
             });
 
-            this.AddFunction("ToUpper", new List<FnParameter>() { new FnParameter("this"), }
-            , args =>
+            this.AddMethod("ToUpper", args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 return new ScriptValue(AsCSharp(_this).ToUpper());
             });
 
-            this.AddFunction("ToLower", new List<FnParameter>() { new FnParameter("this"), }
-            , args =>
+            this.AddMethod("ToLower", args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 return new ScriptValue(AsCSharp(_this).ToLower());
             });
 
-            this.AddFunction("Trim", new List<FnParameter>()
+            this.AddMethod("Trim", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("chars", BasicTypes.Str, null, true),
             }, args =>
             {
@@ -210,9 +199,8 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(AsCSharp(_this).Trim(ScriptList.AsCSharp(chars).Select(c => AsCSharp(c.TryObject)[0]).ToArray()));
             });
 
-            this.AddFunction("TrimStart", new List<FnParameter>()
+            this.AddMethod("TrimStart", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("chars", BasicTypes.Str, null, true),
             }, args =>
             {
@@ -223,9 +211,8 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(AsCSharp(_this).TrimStart(ScriptList.AsCSharp(chars).Select(c => AsCSharp(c.TryObject)[0]).ToArray()));
             });
 
-            this.AddFunction("TrimEnd", new List<FnParameter>()
+            this.AddMethod("TrimEnd", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("chars", BasicTypes.Str, null, true),
             }, args =>
             {
@@ -236,90 +223,134 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 return new ScriptValue(AsCSharp(_this).TrimEnd(ScriptList.AsCSharp(chars).Select(c => AsCSharp(c.TryObject)[0]).ToArray()));
             });
 
-            this.AddFunction("PadLeft", new List<FnParameter>()
+            this.AddMethod("PadLeft", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("totalLength", BasicTypes.Int),
                 new FnParameter("paddingChar", BasicTypes.Str, new ScriptValue()),
             }, args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 int totalLength = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
-                string paddingChar = AsCSharp(args[2].TryObject) ?? " ";
+                string paddingChar = args[2].IsNull ? " " : AsCSharp(args[2].TryObject);
                 if (paddingChar.Length <= 0)
                     throw new ArgumentException("paddingChar should not be empty");
                 return new ScriptValue(AsCSharp(_this).PadLeft(totalLength, paddingChar[0]));
             });
 
-            this.AddFunction("PadRight", new List<FnParameter>()
+            this.AddMethod("PadRight", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("totalLength", BasicTypes.Int),
                 new FnParameter("paddingChar", BasicTypes.Str, new ScriptValue()),
             }, args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 int totalLength = ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[1].TryObject));
-                string paddingChar = AsCSharp(args[2].TryObject) ?? " ";
+                string paddingChar = args[2].IsNull ? " " : AsCSharp(args[2].TryObject);
                 if (paddingChar.Length <= 0)
                     throw new ArgumentException("paddingChar should not be empty");
                 return new ScriptValue(AsCSharp(_this).PadRight(totalLength, paddingChar[0]));
             });
 
-            this.AddFunction("FromInt", new List<FnParameter>()
+            this.AddStaticMethod("FromUtf32", new List<FnParameter>()
             {
-                new FnParameter("character", BasicTypes.Int, null, false),
+                new FnParameter("character", BasicTypes.Int),
             }, args =>
             {
                 var utf32 = char.ConvertFromUtf32(ScriptInt.ValidateToInt32(ScriptInt.AsCSharp(args[0].TryObject)));
                 return new ScriptValue(utf32);
-            }, true);
+            });
 
-            this.AddFunction("ToInt", new List<FnParameter>()
+            this.AddStaticMethod("IsNullOrEmpty", new List<FnParameter>()
             {
-                new FnParameter("this"),
+                new FnParameter("value")
             }, args =>
             {
-                ScriptObject _this = args[0].TryObject;
+                if (args[0].IsNull)
+                    return new ScriptValue(true);
+                ScriptObject obj = args[0].TryObject;
+                if (obj == null || !obj.IsTypeOrSubOf(BasicTypes.Str))
+                    throw new Exceptions.ScriptTypeMismatchException("value must be str or null");
+                return new ScriptValue(string.IsNullOrEmpty(AsCSharp(obj)));
+            });
+
+            this.AddStaticMethod("IsNullOrWhiteSpace", new List<FnParameter>()
+            {
+                new FnParameter("value")
+            }, args =>
+            {
+                if (args[0].IsNull)
+                    return new ScriptValue(true);
+                ScriptObject obj = args[0].TryObject;
+                if (obj == null || !obj.IsTypeOrSubOf(BasicTypes.Str))
+                    throw new Exceptions.ScriptTypeMismatchException("value must be str or null");
+                return new ScriptValue(string.IsNullOrWhiteSpace(AsCSharp(obj)));
+            });
+
+            this.AddStaticMethod("Concat", new List<FnParameter>()
+            {
+                new FnParameter("values", (ScriptClass)null, null, true)
+            }, args =>
+            {
+                List<ScriptValue> values = ScriptList.AsCSharp(args[0].TryObject);
+                StringBuilder sb = new StringBuilder();
+                foreach (var v in values)
+                {
+                    if (!v.IsNull)
+                        sb.Append(v.TryObject?.ToString());
+                }
+                return new ScriptValue(sb.ToString());
+            });
+
+            this.AddStaticMethod("Compare", new List<FnParameter>()
+            {
+                new FnParameter("strA", BasicTypes.Str),
+                new FnParameter("strB", BasicTypes.Str),
+            }, args =>
+            {
+                string strA = AsCSharp(args[0].TryObject);
+                string strB = AsCSharp(args[1].TryObject);
+                return new ScriptValue(string.Compare(strA, strB, StringComparison.Ordinal));
+            });
+
+            this.AddMethod("ToUtf32", args =>
+            {
                 string str = AsCSharp(args[0].TryObject);
                 if (str.Length <= 0)
-                    throw new IndexOutOfRangeException("Empty string cannot convert to int");
+                    throw new InvalidOperationException("Empty string cannot convert to int");
                 return new ScriptValue(BitConverter.ToInt32(Encoding.UTF32.GetBytes(str), 0));
-            }, false);
+            });
 
-            this.AddFunction("Join", new List<FnParameter>()
+            this.AddMethod("Join", new List<FnParameter>()
             {
-                new FnParameter("this", BasicTypes.Str, null, false),
-                new FnParameter("values", BasicTypes.Iterable, null, false),
+                new FnParameter("values", BasicTypes.Iterable),
             }, args =>
             {
-                string seperator = AsCSharp(args[0].TryObject);
+                string separator = AsCSharp(args[0].TryObject);
                 ScriptIterable.TryGetIterable(args[1].TryObject, out var values);
-                return new ScriptValue(string.Join(seperator, values));
-            }, false);
+                return new ScriptValue(string.Join(separator, values));
+            });
 
-            this.AddFunction("CompareTo", new List<FnParameter>()
+            this.AddMethod("CompareTo", new List<FnParameter>()
             {
-                new FnParameter("this"),
                 new FnParameter("value"),
             }, args =>
             {
                 ScriptObject _this = args[0].TryObject;
+                if (args[1].IsNull)
+                    return new ScriptValue(1);
                 ScriptObject value = args[1].TryObject;
-                if (value != null && value.ClassType is ScriptStr)
-                {
+                if (value != null && value.IsTypeOrSubOf(BasicTypes.Str))
                     return new ScriptValue(AsCSharp(_this).CompareTo(AsCSharp(value)));
-                }
-                return new ScriptValue(0);
+                throw new Exceptions.ScriptTypeMismatchException($"Cannot compare str with {value?.ClassType?.Name ?? "null"}");
             });
 
-            this.AddFunction(GET_INDEXER, new List<FnParameter> { new FnParameter("this"), new FnParameter("indexes", BasicTypes.List) }, args =>
+            this.AddMethod(GET_INDEXER, new List<FnParameter> { new FnParameter("indexes", BasicTypes.List) }, args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 string value = AsCSharp(_this);
 
                 List<ScriptValue> indexes = ScriptList.AsCSharp(args[1].TryObject);
-                if (indexes.Count > 1)
+                if (indexes.Count != 1)
                     throw new ArgumentException("Only 1 indexer is allowed for str");
 
                 var indexObj = indexes[0].TryObject;
@@ -331,17 +362,14 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (indexObj?.ClassType != BasicTypes.Int)
-                    throw new ArgumentException("Only int/slice is allowed for str indexer");
+                    throw new Exceptions.ScriptTypeMismatchException("Only int/slice is allowed for str indexer");
 
                 long index = ScriptInt.AsCSharp(indexObj);
 
                 return new ScriptValue(value[ScriptInt.ValidateToInt32(ScriptRange.GetModuloIndex(index, value.Length))]);
             });
 
-            this.AddFunction(TO_STR, new List<FnParameter>()
-            {
-                new FnParameter("this")
-            }, args =>
+            this.AddMethod(TO_STR, args =>
             {
                 ScriptObject _this = (ScriptObject)args[0].Value;
                 return new ScriptValue(_this);
@@ -350,20 +378,12 @@ namespace HanabiLangLib.Interprets.ScriptTypes
 
         private void InitializeOperators()
         {
-            this.AddFunction(OPEARTOR_ADD, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
+            this.AddOperator(OPEARTOR_ADD, args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
                 ScriptObject resultObject = null;
-                if (_other == null)
-                {
-
-                }
-                else
+                if (_other != null)
                 {
                     if (_other.IsTypeOrSubOf(BasicTypes.Str))
                         resultObject = BasicTypes.Str.Create(AsCSharp(_this) + AsCSharp(_other));
@@ -372,23 +392,15 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exceptions.ScriptTypeMismatchException($"{_this} && {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} + {_other} is not defined");
                 return new ScriptValue(resultObject);
-            });
-            this.AddFunction(OPEARTOR_MULTIPLY, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
+            }, "other");
+            this.AddOperator(OPEARTOR_MULTIPLY, args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
                 ScriptObject resultObject = null;
-                if (_other == null)
-                {
-
-                }
-                else if (_other.IsTypeOrSubOf(BasicTypes.Int))
+                if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Int))
                 {
                     string text = AsCSharp(_this);
                     StringBuilder result = new StringBuilder();
@@ -401,33 +413,25 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 }
 
                 if (resultObject == null)
-                    throw new Exceptions.ScriptTypeMismatchException($"{_this} && {_other} is not defined");
+                    throw new Exceptions.ScriptTypeMismatchException($"{_this} * {_other} is not defined");
                 return new ScriptValue(resultObject);
-            });
-            this.AddFunction(OPEARTOR_EQUALS, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
+            }, "other");
+            this.AddOperator(OPEARTOR_EQUALS, args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
                 if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Str))
                     return new ScriptValue(AsCSharp(_this).Equals(AsCSharp(_other)));
                 return new ScriptValue(false);
-            });
-            this.AddFunction(OPEARTOR_NOT_EQUALS, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
+            }, "other");
+            this.AddOperator(OPEARTOR_NOT_EQUALS, args =>
             {
                 ScriptObject _this = args[0].TryObject;
                 ScriptObject _other = args[1].TryObject;
                 if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Str))
                     return new ScriptValue(!AsCSharp(_this).Equals(AsCSharp(_other)));
                 return new ScriptValue(true);
-            });
+            }, "other");
         }
 
         public override ScriptObject Create() => new ScriptObject(this, "");

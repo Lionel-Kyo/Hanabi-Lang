@@ -90,27 +90,27 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                     () =>
                     {
                         if (this.Get == null)
-                            throw new SystemException($"{this.Name} cannot be read");
+                            throw new InvalidOperationException($"{this.Name} cannot be read");
                         var fnInfo = this.Get.FindCallableInfo(_this);
                         if ((int)accessLevel < (int)fnInfo.Item1.Level)
-                            throw new SystemException($"{this.Name} cannot be read");
+                            throw new InvalidOperationException($"Cannot access {fnInfo.Item1.Level} getter of {this.Name}");
                         return this.Get.Call(fnInfo);
                     },
                     x =>
                     {
                         if (this.IsConstant || this.Set == null)
-                            throw new SystemException($"{this.Name} cannot be written");
+                            throw new InvalidOperationException($"{this.Name} cannot be written");
 
                         if (this.DataTypes != null)
                         {
                             if (!x.IsObject)
-                                throw new SystemException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
+                                throw new Exceptions.ScriptTypeMismatchException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
                             if (!this.DataTypes.Contains(x.TryObject?.ClassType))
-                                throw new SystemException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
+                                throw new Exceptions.ScriptTypeMismatchException($"{this.Name} cannot be written by value: {x}, due to wrong data type");
                         }
                         var fnInfo = this.Set.FindCallableInfo(_this, x);
                         if ((int)accessLevel < (int)fnInfo.Item1.Level)
-                            throw new SystemException($"{this.Name} cannot be written");
+                            throw new InvalidOperationException($"Cannot access {fnInfo.Item1.Level} setter of {this.Name}");
                         this.Set.Call(fnInfo);
                     }
                 );

@@ -156,6 +156,18 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                     if (isConstructor && skipConstructor)
                         continue;
 
+                    bool hasAccessibleFn = false;
+                    foreach (var fn in fns.Fns)
+                    {
+                        if (minLevel >= fn.Level)
+                        {
+                            hasAccessibleFn = true;
+                            break;
+                        }
+                    }
+                    if (!hasAccessibleFn)
+                        continue;
+
                     // Change constructor name
                     //string fnName = isConstructor ? to.ConstructorName : variable.Key;
                     string fnName = variable.Key;
@@ -177,7 +189,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 {
                     // skip
                 }
-                else
+                else if (minLevel >= variable.Value.Level)
                 {
                     if (to.Scope.Variables.ContainsKey(variable.Key))
                     {

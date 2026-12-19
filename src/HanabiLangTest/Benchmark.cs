@@ -12,7 +12,7 @@ namespace HanabiLangTest
         private static void RunBench(string name, string code, string? expectedVar = null, object? expectedValue = null)
         {
             var swParse = Stopwatch.StartNew();
-            var tokens = new NewLexer(code).Tokenize();
+            var tokens = new Lexer(code).Tokenize();
             var ast = new Parser(tokens).Parse();
             swParse.Stop();
 

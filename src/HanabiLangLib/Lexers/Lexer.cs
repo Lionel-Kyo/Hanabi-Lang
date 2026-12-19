@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -7,13 +7,13 @@ using System.Text;
 
 namespace HanabiLangLib.Lexers
 {
-    public class NewLexer
+    public class Lexer
     {
         private readonly string _input;
         private int _pos;
         private int _line;
 
-        public NewLexer(string input)
+        public Lexer(string input)
         {
             _input = input;
             _pos = 0;

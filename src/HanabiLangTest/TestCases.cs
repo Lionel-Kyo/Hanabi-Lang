@@ -1,4 +1,4 @@
-﻿using HanabiLangLib.Interprets;
+using HanabiLangLib.Interprets;
 using HanabiLangLib.Interprets.Exceptions;
 using HanabiLangLib.Interprets.ScriptTypes;
 using HanabiLangLib.Lexers;
@@ -64,7 +64,7 @@ namespace HanabiLangTest
         private static Dictionary<string, ScriptValue> Interpret(string code, out Interpreter interpreter, params string[] values)
         {
             // var _tokens = Lexer.Tokenize(code.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.None));
-            var tokens = new NewLexer(code).Tokenize();
+            var tokens = new Lexer(code).Tokenize();
             var parser = new Parser(tokens);
             var ast = parser.Parse();
 
@@ -1340,7 +1340,7 @@ const merged = [*[1, 2], *[3, 4]];
         {
             try
             {
-                var tokens = new NewLexer(code).Tokenize();
+                var tokens = new Lexer(code).Tokenize();
                 var parser = new Parser(tokens);
                 var ast = parser.Parse();
                 var interpreter = new Interpreter(ast: ast, existedScope: null, predefinedScope: null, path: "", isMain: true);
@@ -1470,7 +1470,7 @@ const r3 = v3.Sum();
 const r4 = AddNums(10, 20);
 const r5 = AppName;
 ";
-            var tokens = new NewLexer(code).Tokenize();
+            var tokens = new Lexer(code).Tokenize();
             var ast = new Parser(tokens).Parse();
             var interpreter = new Interpreter(ast, null, null, "", true)
                 .RegisterClass(vecClass)
@@ -1525,7 +1525,7 @@ const r7 = dt1.TimeOfDay.TotalMinutes;
             };
             foreach (var snippet in incompleteLines)
             {
-                var tokens = new NewLexer(snippet).Tokenize();
+                var tokens = new Lexer(snippet).Tokenize();
                 var parser = new Parser(tokens);
                 try
                 {
@@ -1705,7 +1705,7 @@ try {
     existsAfterDelete = File.Exists(tempFile);
 }
 ";
-            var tokens = new NewLexer(sourceCode).Tokenize();
+            var tokens = new Lexer(sourceCode).Tokenize();
             var ast = new Parser(tokens).Parse();
             var interpreter = new Interpreter(ast, null, null, scriptPath, true);
             interpreter.Interpret(true, false);
@@ -1863,6 +1863,221 @@ const r7 = nums.SelectMany((x, i) => [x, i].__ITER__).ToList();
             CheckEquals(values["r5"], new ScriptValue(new List<ScriptValue> { new ScriptValue(20), new ScriptValue(30) }));
             CheckEquals(values["r6"], new ScriptValue(new List<ScriptValue> { new ScriptValue(10), new ScriptValue(30) }));
             CheckEquals(values["r7"], new ScriptValue(new List<ScriptValue> { new ScriptValue(10), new ScriptValue(0), new ScriptValue(20), new ScriptValue(1), new ScriptValue(30), new ScriptValue(2) }));
+        }
+
+        public static void FnEventTest()
+        {
+            string sourceCode = @"
+import ""FnEvent""
+let ev = FnEvent();
+let log = [];
+const h1 = x => log.Add(x + 1);
+const h2 = x => log.Add(x * 10);
+
+ev += h1;
+ev += h2;
+const c1 = ev.Count;
+const has1 = ev.Contains(h1);
+ev.Invoke(5);
+
+ev -= h1;
+const c2 = ev.Count;
+const has1After = ev.Contains(h1);
+ev.Invoke(3);
+
+ev.Clear();
+const c3 = ev.Count;
+";
+            var values = Interpret(sourceCode, out _, "log", "c1", "has1", "c2", "has1After", "c3");
+            CheckEquals(values["c1"], new ScriptValue(2));
+            CheckEquals(values["has1"], new ScriptValue(true));
+            CheckEquals(values["c2"], new ScriptValue(1));
+            CheckEquals(values["has1After"], new ScriptValue(false));
+            CheckEquals(values["c3"], new ScriptValue(0));
+            CheckEquals(values["log"], new ScriptValue(new List<ScriptValue> { new ScriptValue(6), new ScriptValue(50), new ScriptValue(30) }));
+        }
+
+        public static void MigratedTypesNewMethodsTest()
+        {
+            string sourceCode = @"
+import ""decimal""
+const sEmpty = str.Empty;
+const sNullEmpty1 = str.IsNullOrEmpty("""");
+const sNullEmpty2 = str.IsNullOrEmpty(""a"");
+const sWs = str.IsNullOrWhiteSpace(""   "");
+const sConcat = str.Concat(""a"", 1, true);
+const sInsert = ""helo"".Insert(2, ""l"");
+const sLastIdx = ""abcabc"".LastIndexOf(""b"");
+
+const iParse = int.Parse(""123"");
+const iTry1 = int.TryParse(""456"");
+const iTry2 = int.TryParse(""bad"");
+const iFmt = (42).ToStr(""D4"");
+
+const fParse = float.Parse(""3.5"");
+const fNan = float.IsNaN(float.NaN);
+const fInf = float.IsInfinity(float.PositiveInfinity);
+
+const dParse = decimal.Parse(""12.34"");
+const dZero = decimal.Zero;
+
+const bParse = bool.Parse(""True"");
+const bTry = bool.TryParse(""false"");
+const bStr = bool.TrueString;
+";
+            var values = Interpret(sourceCode, out _,
+                "sEmpty", "sNullEmpty1", "sNullEmpty2", "sWs", "sConcat", "sInsert", "sLastIdx",
+                "iParse", "iTry1", "iTry2", "iFmt",
+                "fParse", "fNan", "fInf",
+                "dParse", "dZero",
+                "bParse", "bTry", "bStr");
+            CheckEquals(values["sEmpty"], new ScriptValue(""));
+            CheckEquals(values["sNullEmpty1"], new ScriptValue(true));
+            CheckEquals(values["sNullEmpty2"], new ScriptValue(false));
+            CheckEquals(values["sWs"], new ScriptValue(true));
+            CheckEquals(values["sConcat"], new ScriptValue("a1true"));
+            CheckEquals(values["sInsert"], new ScriptValue("hello"));
+            CheckEquals(values["sLastIdx"], new ScriptValue(4));
+            CheckEquals(values["iParse"], new ScriptValue(123));
+            CheckEquals(values["iTry1"], new ScriptValue(456));
+            CheckEquals(values["iTry2"], ScriptValue.Null);
+            CheckEquals(values["iFmt"], new ScriptValue("0042"));
+            CheckEquals(values["fParse"], new ScriptValue(3.5));
+            CheckEquals(values["fNan"], new ScriptValue(true));
+            CheckEquals(values["fInf"], new ScriptValue(true));
+            CheckEquals(values["dParse"], new ScriptValue(12.34m));
+            CheckEquals(values["dZero"], new ScriptValue(0m));
+            CheckEquals(values["bParse"], new ScriptValue(true));
+            CheckEquals(values["bTry"], new ScriptValue(false));
+            CheckEquals(values["bStr"], new ScriptValue("True"));
+        }
+
+        public static void DirectoryAndStopwatchTest()
+        {
+            string tempDir = System.IO.Path.GetTempPath().Replace("\\", "/");
+            string sourceCode = @"
+import ""Directory""
+import ""Stopwatch""
+import ""Path""
+import ""File""
+import ""Thread""
+
+const sw = Stopwatch.StartNew();
+Thread.Sleep(20);
+sw.Stop();
+const runningAfterStop = sw.IsRunning;
+const elapsedMs = sw.ElapsedMilliseconds;
+const elapsedTs = sw.Elapsed.TotalMilliseconds;
+sw.Reset();
+const resetMs = sw.ElapsedMilliseconds;
+sw.Restart();
+sw.Stop();
+
+const baseDir = Path.Combine(""TEMP_DIR"", ""hanabi_dir_test"");
+if Directory.Exists(baseDir) {
+    Directory.Delete(baseDir, true);
+}
+Directory.CreateDirectory(baseDir);
+const existsCreated = Directory.Exists(baseDir);
+const subDir = Path.Combine(baseDir, ""sub"");
+Directory.CreateDirectory(subDir);
+const fileA = Path.Combine(baseDir, ""a.txt"");
+File.WriteAllText(fileA, ""hi"");
+const files = Directory.GetFiles(baseDir);
+const dirs = Directory.GetDirectories(baseDir);
+const curDir = Directory.GetCurrentDirectory();
+Directory.Delete(baseDir, true);
+const existsAfterDel = Directory.Exists(baseDir);
+".Replace("TEMP_DIR", tempDir);
+            var values = Interpret(sourceCode, out _,
+                "runningAfterStop", "elapsedMs", "elapsedTs", "resetMs",
+                "existsCreated", "files", "dirs", "curDir", "existsAfterDel");
+            CheckEquals(values["runningAfterStop"], new ScriptValue(false));
+            if (ScriptInt.AsCSharp(values["elapsedMs"].TryObject) < 10)
+                throw new SystemException("Stopwatch ElapsedMilliseconds too small");
+            if (ScriptFloat.AsCSharp(values["elapsedTs"].TryObject) < 10.0)
+                throw new SystemException("Stopwatch Elapsed.TotalMilliseconds too small");
+            CheckEquals(values["resetMs"], new ScriptValue(0));
+            CheckEquals(values["existsCreated"], new ScriptValue(true));
+            CheckEquals(new ScriptValue(ScriptList.AsCSharp(values["files"].TryObject).Count), new ScriptValue(1));
+            CheckEquals(new ScriptValue(ScriptList.AsCSharp(values["dirs"].TryObject).Count), new ScriptValue(1));
+            if (string.IsNullOrEmpty(ScriptStr.AsCSharp(values["curDir"].TryObject)))
+                throw new SystemException("GetCurrentDirectory returned empty");
+            CheckEquals(values["existsAfterDel"], new ScriptValue(false));
+        }
+
+        public static void AccessibilityTest()
+        {
+            string sourceCode = @"
+class Base {
+    public let pubVal = 1;
+    protected let protVal = 2;
+    private let privVal = 3;
+
+    public static let PubStatic = 10;
+    protected static let ProtStatic = 20;
+    private static let PrivStatic = 30;
+
+    public let PubProp {
+        get => 100;
+        private set => {};
+    }
+
+    public fn GetPrivFromBase(this) => this.privVal;
+    protected fn ProtMethod(this) => 200;
+    private fn PrivMethod(this) => 300;
+    public fn CallPrivMethod(this) => this.PrivMethod();
+    public static fn GetPrivStaticFromBase() => Base.PrivStatic;
+}
+
+class Derived : Base {
+    public fn ReadProtectedViaThis(this) => this.protVal;
+    public fn ReadProtectedMethodViaSuper(this) => super.ProtMethod();
+    public fn ReadProtectedFromOtherBase(this, b) => b.protVal;
+    public fn ReadProtectedStatic(this) => Base.ProtStatic;
+}
+
+const b = Base();
+const d = Derived();
+
+const r1 = b.pubVal;
+const r2 = d.GetPrivFromBase();
+const r3 = d.CallPrivMethod();
+const r4 = d.ReadProtectedViaThis();
+const r5 = d.ReadProtectedMethodViaSuper();
+const r6 = d.ReadProtectedFromOtherBase(b);
+const r7 = d.ReadProtectedStatic();
+const r8 = Base.GetPrivStaticFromBase();
+const r9 = b.PubProp;
+
+const _1, errProtField = catch(b.protVal);
+const _2, errPrivField = catch(b.privVal);
+const _3, errProtMethod = catch(b.ProtMethod());
+const _4, errPrivMethod = catch(b.PrivMethod());
+const _5, errProtStatic = catch(Base.ProtStatic);
+const _6, errPrivStatic = catch(Base.PrivStatic);
+const _7, errDerivedPrivStatic = catch(Derived.PrivStatic);
+const _8, errPrivSetter = catch(b.PubProp = 999);
+";
+            var values = Interpret(sourceCode, out _,
+                "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9",
+                "errProtField", "errPrivField", "errProtMethod", "errPrivMethod",
+                "errProtStatic", "errPrivStatic", "errDerivedPrivStatic", "errPrivSetter");
+            CheckEquals(values["r1"], new ScriptValue(1));
+            CheckEquals(values["r2"], new ScriptValue(3));
+            CheckEquals(values["r3"], new ScriptValue(300));
+            CheckEquals(values["r4"], new ScriptValue(2));
+            CheckEquals(values["r5"], new ScriptValue(200));
+            CheckEquals(values["r6"], new ScriptValue(2));
+            CheckEquals(values["r7"], new ScriptValue(20));
+            CheckEquals(values["r8"], new ScriptValue(30));
+            CheckEquals(values["r9"], new ScriptValue(100));
+
+            foreach (var errName in new[] { "errProtField", "errPrivField", "errProtMethod", "errPrivMethod", "errProtStatic", "errPrivStatic", "errDerivedPrivStatic", "errPrivSetter" })
+            {
+                if (values[errName].IsNull)
+                    throw new SystemException($"Expected {errName} to fail accessibility check");
+            }
         }
     }
 }

@@ -1,12 +1,5 @@
-﻿using HanabiLangLib.Parses;
-using System;
-using System.Collections;
+﻿using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Numerics;
-using System.Text;
-using System.Threading.Tasks;
-using System.Xml.Linq;
 
 namespace HanabiLangLib.Interprets.ScriptTypes
 {
@@ -15,81 +8,51 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         public ScriptSlice() :
             base("Slice", new List<ScriptClass> { BasicTypes.Iterable }, isStatic: false)
         {
-            this.InitializeOperators();
-
-            this.AddFunction(OBJECT_INITIALZATION, new List<FnParameter>()
+            var intOrNull = new HashSet<ScriptClass> { BasicTypes.Int, BasicTypes.Null };
+            this.AddConstructor(new List<FnParameter>
             {
-                new FnParameter("this"),
-                new FnParameter("start", new HashSet<ScriptClass>(){ BasicTypes.Int, BasicTypes.Null }, null),
-                new FnParameter("end", new HashSet<ScriptClass>(){ BasicTypes.Int, BasicTypes.Null }, null),
-                new FnParameter("step", new HashSet < ScriptClass >() { BasicTypes.Int, BasicTypes.Null }, null)
+                new FnParameter("start", intOrNull, null),
+                new FnParameter("end", intOrNull, null),
+                new FnParameter("step", intOrNull, null)
             }, args =>
             {
-                ScriptObject _this = args[0].TryObject;
                 long? start = args[1].IsNull ? (long?)null : ScriptInt.AsCSharp(args[1].TryObject);
                 long? end = args[2].IsNull ? (long?)null : ScriptInt.AsCSharp(args[2].TryObject);
                 long? step = args[3].IsNull ? (long?)null : ScriptInt.AsCSharp(args[3].TryObject);
-
                 if (step == 0)
                     throw new ArgumentException("step cannot be zero.");
-
-                _this.BuildInObject = new Slice(start, end, step);
+                args[0].TryObject.BuildInObject = new Slice(start, end, step);
                 return ScriptValue.Null;
             });
 
-            this.AddFunction("FillNull", new List<FnParameter>()
+            this.AddProperty("Start", o => AsCSharp(o).Start.HasValue ? new ScriptValue(AsCSharp(o).Start.Value) : ScriptValue.Null)
+                .AddProperty("End", o => AsCSharp(o).End.HasValue ? new ScriptValue(AsCSharp(o).End.Value) : ScriptValue.Null)
+                .AddProperty("Step", o => AsCSharp(o).Step.HasValue ? new ScriptValue(AsCSharp(o).Step.Value) : ScriptValue.Null);
+
+            this.AddMethod("FillNull", new List<FnParameter> { new FnParameter("length", BasicTypes.Int) }, args =>
             {
-                new FnParameter("this"),
-                new FnParameter("length", BasicTypes.Int, null),
-            }, args =>
-            {
-                ScriptObject _this = args[0].TryObject;
-                var slice = AsCSharp(_this);
+                var slice = AsCSharp(args[0].TryObject);
                 long length = ScriptInt.AsCSharp(args[1].TryObject);
-
                 return new ScriptValue(Create(Slice.FillNullValues(length, slice.Start, slice.End, slice.Step)));
-            });
-
-            this.AddFunction(TO_STR, new List<FnParameter>()
+            })
+            .AddMethod(TO_STR, args =>
             {
-                new FnParameter("this")
-            }, args =>
-            {
-                ScriptObject _this = (ScriptObject)args[0].Value;
-                var slice = AsCSharp(_this);
+                var slice = AsCSharp(args[0].TryObject);
                 return new ScriptValue(BasicTypes.Str.Create($"slice({slice.Start?.ToString() ?? "null"}, {slice.End?.ToString() ?? "null"}, {slice.Step?.ToString() ?? "null"})"));
             });
+
+            this.AddOperator("==", args => new ScriptValue(OperatorEquals(args[0], args[1])), "other")
+                .AddOperator("!=", args => new ScriptValue(!OperatorEquals(args[0], args[1])), "other");
         }
 
-        private void InitializeOperators()
-        {
-            this.AddFunction(OPEARTOR_EQUALS, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
-            {
-                return new ScriptValue(OperatorEquals(args[0], args[1]));
-            });
-            this.AddFunction(OPEARTOR_NOT_EQUALS, new List<FnParameter>()
-            {
-                new FnParameter("this"),
-                new FnParameter("other"),
-            }, args =>
-            {
-                return new ScriptValue(!OperatorEquals(args[0], args[1]));
-            });
-        }
-
-        private bool OperatorEquals(ScriptValue value1, ScriptValue value2)
+        private static bool OperatorEquals(ScriptValue value1, ScriptValue value2)
         {
             ScriptObject _this = value1.TryObject;
             ScriptObject _other = value2.TryObject;
-            if (_other.IsTypeOrSubOf(BasicTypes.Slice))
+            if (_other != null && _other.IsTypeOrSubOf(BasicTypes.Slice))
             {
                 if (object.ReferenceEquals(_this, _other))
                     return true;
-
                 var a = AsCSharp(_this);
                 var b = AsCSharp(_other);
                 return a.Start == b.Start && a.End == b.End && a.Step == b.Step;
@@ -98,13 +61,9 @@ namespace HanabiLangLib.Interprets.ScriptTypes
         }
 
         public override ScriptObject Create() => new ScriptObject(this, new Slice(null, null, null));
-
         public ScriptObject Create(Slice range) => new ScriptObject(this, range);
 
-        public static Slice AsCSharp(ScriptObject _this)
-        {
-            return (Slice)_this.BuildInObject;
-        }
+        public static Slice AsCSharp(ScriptObject _this) => (Slice)_this.BuildInObject;
 
         public class Slice
         {
@@ -128,12 +87,9 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 if (start.HasValue)
                 {
                     _start = start.Value;
-                    if (_start < 0)
-                        _start += length;
-                    if (_start < 0)
-                        _start = _step < 0 ? -1 : 0;
-                    if (_start >= length)
-                        _start = _step < 0 ? length - 1 : length;
+                    if (_start < 0) _start += length;
+                    if (_start < 0) _start = _step < 0 ? -1 : 0;
+                    if (_start >= length) _start = _step < 0 ? length - 1 : length;
                 }
                 else
                 {
@@ -144,12 +100,9 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 if (end.HasValue)
                 {
                     _end = end.Value;
-                    if (_end < 0)
-                        _end += length;
-                    if (_end < 0)
-                        _end = _step < 0 ? -1 : 0;
-                    if (_end >= length)
-                        _end = _step < 0 ? length - 1 : length;
+                    if (_end < 0) _end += length;
+                    if (_end < 0) _end = _step < 0 ? -1 : 0;
+                    if (_end >= length) _end = _step < 0 ? length - 1 : length;
                 }
                 else
                 {

@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using HanabiLangLib.Lexers;
 using HanabiLangLib.Parses;
 using HanabiLangLib.Interprets;
@@ -47,7 +47,7 @@ void Start()
         try
         {
             //tokens = Lexer.Tokenize(lines);
-            tokens = new NewLexer(string.Join(Environment.NewLine, lines)).Tokenize();
+            tokens = new Lexer(string.Join(Environment.NewLine, lines)).Tokenize();
             //Console.WriteLine(string.Join("\n", tokens));
         }
         catch (Exception ex)

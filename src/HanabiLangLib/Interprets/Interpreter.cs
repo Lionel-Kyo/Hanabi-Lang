@@ -193,7 +193,7 @@ namespace HanabiLangLib.Interprets
             DateTime lastWriteTimeUtc = System.IO.File.GetLastWriteTimeUtc(fullPath);
 
             string code = System.IO.File.ReadAllText(fullPath);
-            var tokens = new NewLexer(code).Tokenize();
+            var tokens = new Lexer(code).Tokenize();
             var parser = new Parser(tokens);
             var ast = parser.Parse();
 
@@ -275,7 +275,7 @@ namespace HanabiLangLib.Interprets
                 if (!ImportedItems.Files.TryGetValue(fullPath, out Tuple<DateTime, Interpreter> scriptInfo) || lastWriteTimeUtc != scriptInfo.Item1)
                 {
                     string code = System.IO.File.ReadAllText(fullPath);
-                    var tokens = new NewLexer(code).Tokenize();
+                    var tokens = new Lexer(code).Tokenize();
                     var parser = new Parser(tokens);
                     var ast = parser.Parse();
                     var newInterpreter = new Interpreter(ast, null, interpretScope?.ParentInterpreter?.PredefinedScope, fullPath, false);
@@ -358,7 +358,14 @@ namespace HanabiLangLib.Interprets
             // Checking if the variable is defined in any scope above the current one
             if (TryGetValueAllScope(interpretScope, node.Name, out var ScriptVariable))
             {
-                return ScriptVariable.GetValueReference(null, AccessibilityLevel.Public);
+                AccessibilityLevel localAccess = AccessibilityLevel.Public;
+                if (ScriptVariable.IsStatic)
+                {
+                    var currentClass = FindCurrentClassFromScope(interpretScope);
+                    if (currentClass != null && currentClass.Scope.Variables.TryGetValue(node.Name, out var classVar) && ReferenceEquals(classVar, ScriptVariable))
+                        localAccess = AccessibilityLevel.Private;
+                }
+                return ScriptVariable.GetValueReference(null, localAccess);
             }
 
             throw new KeyNotFoundException($"{node.Name} is not defined");
@@ -1601,6 +1608,22 @@ namespace HanabiLangLib.Interprets
             return null;
         }
 
+        private static ScriptClass FindCurrentClassFromScope(ScriptScope interpretScope)
+        {
+            ScriptScope _scope = interpretScope;
+            while (_scope != null)
+            {
+                if (_scope.Type is ScriptClass cls)
+                    return cls;
+
+                if (_scope.Type is ScriptFn fn)
+                    _scope = fn.Scope;
+                else
+                    _scope = _scope.Parent;
+            }
+            return null;
+        }
+
         private static ScriptClass FindSuperClassFromScope(ScriptScope interpretScope)
         {
             ScriptClass currentClass = null;
@@ -1657,25 +1680,46 @@ namespace HanabiLangLib.Interprets
 
                             ScriptScope leftScope = null;
                             AccessibilityLevel accessLevel = AccessibilityLevel.Public;
-                            if (left.Value is ScriptBoundSuperClass)
+                            ScriptClass currentClass = FindCurrentClassFromScope(interpretScope);
+                            if (left.Value is ScriptBoundSuperClass superBound)
                             {
-                                leftScope = ((ScriptBoundSuperClass)left.Value).Scope;
-                                left = new ScriptValue(((ScriptBoundSuperClass)left.Value).BoundObject);
-                                if (interpretScope.ContainsScope(((ScriptObject)left.Value).ClassType.Scope))
+                                leftScope = superBound.Scope;
+                                left = new ScriptValue(superBound.BoundObject);
+                                if (currentClass != null && ((ScriptObject)left.Value).IsTypeOrSubOf(currentClass))
                                     accessLevel = AccessibilityLevel.Protected;
                             }
-                            else if (left.Value is ScriptObject)
+                            else if (left.Value is ScriptObject leftObj)
                             {
-                                leftScope = ((ScriptObject)left.Value).Scope;
-                                if (interpretScope.ContainsScope(((ScriptObject)left.Value).ClassType.Scope))
-                                    accessLevel = AccessibilityLevel.Private;
+                                leftScope = leftObj.Scope;
+                                if (currentClass != null)
+                                {
+                                    if (leftObj.ClassType == currentClass)
+                                        accessLevel = AccessibilityLevel.Private;
+                                    else if (leftObj.IsTypeOrSubOf(currentClass))
+                                    {
+                                        accessLevel = AccessibilityLevel.Private;
+                                        if (realNode.Right is VariableReferenceNode vrCheck &&
+                                            currentClass.Scope.TryGetValue(vrCheck.Name, out var baseMember) &&
+                                            baseMember.Value != null && baseMember.Value.IsFunction &&
+                                            baseMember.Value.TryFunction.Fns.Exists(f => f.Level == AccessibilityLevel.Private))
+                                        {
+                                            leftScope = currentClass.Scope;
+                                        }
+                                    }
+                                    else if (currentClass.SuperClasses != null && currentClass.SuperClasses.Contains(leftObj.ClassType))
+                                        accessLevel = AccessibilityLevel.Protected;
+                                }
                             }
-                            else if (left.Value is ScriptClass)
+                            else if (left.Value is ScriptClass leftClass)
                             {
-                                leftScope = ((ScriptClass)left.Value).Scope;
-                                if (interpretScope.ContainsScope(leftScope))
-                                    accessLevel = AccessibilityLevel.Private;
-                                //if (((ScriptClass)left.Value).SuperClasses
+                                leftScope = leftClass.Scope;
+                                if (currentClass != null)
+                                {
+                                    if (leftClass == currentClass)
+                                        accessLevel = AccessibilityLevel.Private;
+                                    else if (currentClass.SuperClasses != null && currentClass.SuperClasses.Contains(leftClass))
+                                        accessLevel = AccessibilityLevel.Protected;
+                                }
                             }
                             else/* if (left.Value is ScriptFns)*/
                             {

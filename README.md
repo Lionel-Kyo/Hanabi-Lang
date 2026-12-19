@@ -12,16 +12,16 @@ A dynamically typed, object-oriented scripting language with a C# interpreter.
 
 ### Run the Test Suite
 ```bash
-dotnet run --project Source/HanabiLangTest/HanabiLangTest.csproj -c Release
+dotnet run --project src/HanabiLangTest/HanabiLangTest.csproj -c Release
 ```
 
 ### Run the REPL or a Script File
 ```bash
 # Start interactive REPL
-dotnet run --project Source/HanabiLang/HanabiLang.csproj -c Release
+dotnet run --project src/HanabiLang/HanabiLang.csproj -c Release
 
 # Execute a .hnb script file
-dotnet run --project Source/HanabiLang/HanabiLang.csproj -c Release -- path/to/script.hnb
+dotnet run --project src/HanabiLang/HanabiLang.csproj -c Release -- path/to/script.hnb
 ```
 
 ---
@@ -275,16 +275,29 @@ const now = DateTime.Now;
 const tomorrow = now + TimeSpan.FromDays(1);
 const diff = tomorrow - now; // TimeSpan (24 hours)
 
-// File, Path, Math & Thread
+// File, Directory, Path, Math, Thread, Stopwatch & FnEvent
 import "File"
+import "Directory"
 import "Path"
 import "Math"
 import "Thread"
+import "Stopwatch"
+import "FnEvent"
 
+const sw = Stopwatch.StartNew();
 const dir = Path.ScriptDirectory;
+if !Directory.Exists(dir) {
+    Directory.CreateDirectory(dir);
+}
 const filePath = Path.Combine(dir, "example.txt");
 await File.WriteAllTextAsync(filePath, $"PI = {Math.PI}");
 const content = await File.ReadAllTextAsync(filePath);
+sw.Stop();
+print($"Elapsed: {sw.ElapsedMilliseconds}ms");
+
+let onDone = FnEvent();
+onDone += msg => print(msg);
+onDone.Invoke("Completed");
 
 const th = Thread(() => Thread.Sleep(10));
 th.Start();
