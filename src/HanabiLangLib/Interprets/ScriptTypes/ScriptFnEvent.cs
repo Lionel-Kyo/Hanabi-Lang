@@ -32,11 +32,6 @@ namespace HanabiLangLib.Interprets.ScriptTypes
             {
                 var list = AsCSharp(o);
                 lock (list) { return new ScriptValue(list.Count); }
-            })
-            .AddProperty("Count", o =>
-            {
-                var list = AsCSharp(o);
-                lock (list) { return new ScriptValue(list.Count); }
             });
 
             this.AddMethod("Add", args =>
@@ -89,7 +84,7 @@ namespace HanabiLangLib.Interprets.ScriptTypes
                 var _args = ScriptList.AsCSharp(args[1].TryObject);
                 return Invoke(args[0].TryObject, true, _args.ToArray());
             })
-            .AddMethod(TO_STR, args => new ScriptValue(BasicTypes.Str.Create($"<FnEvent Count={Length(args[0].TryObject)}>")));
+            .AddMethod(TO_STR, args => new ScriptValue(BasicTypes.Str.Create($"<FnEvent Length={Length(args[0].TryObject)}>")));
 
             // C#-style += and -= event subscription operators
             this.AddOperator("+", args =>
